@@ -180,7 +180,7 @@ table.res{width:100%;border-collapse:collapse;margin:10px 0 2px;font-size:13px;}
    SÃO PAULO — Robinson R22 sobre a cidade (derivado do Terra Vermelha 1.4)
    Núcleo: constantes da física, utilidades, ruído e estado global.
    ========================================================================= */
-const VERSION = "0.3";
+const VERSION = "0.4";
 const SCRIPT_T0 = performance.now();
 // nome do jogo ainda não decidido: tudo que mostra a marca lê daqui
 const BRAND = { t1: "SÃO", t2: "PAULO", sub: "Robinson R22 · São Paulo" };
@@ -866,6 +866,23 @@ function demHeight(x, z) {   // bilinear na grade de 60 m; y relativo a 715 m
   return ((A[k] * (1 - fx) + A[k + 1] * fx) * (1 - fz) + (A[k + n] * (1 - fx) + A[k + n + 1] * fx) * fz) * DEM.zStep;
 }
 
+/* ---------------- relevo achatado ---------------- */
+// O mapa é encolhido 4 vezes no plano e as alturas eram reais: todo morro saía 4 vezes mais empinado que o de verdade, e a cidade
+// parecia amassada. Agora a altura acima dos rios vale 22% até 150 m (é onde a cidade está), o que devolve às ladeiras a inclinação
+// real; daí para cima volta aos poucos a crescer metro por metro, para a Cantareira e o Jaraguá continuarem serras.
+// O espigão da Paulista é a exceção pedida pelo dono: fica com 60% da altura real e é o ponto alto da cidade.
+// Os aeroportos continuam na elevação real do campo (o altímetro tem de marcar a da carta).
+const RELIEF = { k: 0.22, y1: 150, y2: 260, ridgeK: 0.6, ridgeS: 260, ridge: [[-23.5710, -46.6440], [-23.5555, -46.6625]] };
+function reliefY(y, x, z) {
+  const R = RELIEF; let f;
+  if (y <= R.y1) f = y * R.k;
+  else if (y <= R.y2) f = R.y1 * R.k + (y - R.y1) * R.k + (1 - R.k) * (y - R.y1) * (y - R.y1) / (2 * (R.y2 - R.y1));
+  else f = R.y1 * R.k + (R.y2 - R.y1) * (1 + R.k) / 2 + (y - R.y2);
+  if (!R.a) { R.a = geoToWorld(R.ridge[0][0], R.ridge[0][1]); R.b = geoToWorld(R.ridge[1][0], R.ridge[1][1]); }
+  const d = segDist(x, z, R.a[0], R.a[1], R.b[0], R.b[1]); if (d > R.ridgeS * 3.5) return f;
+  return lerp(f, Math.max(f, y * R.ridgeK), Math.exp(-0.5 * (d / R.ridgeS) * (d / R.ridgeS)));
+}
+
 /* ---------------- aeroportos ---------------- */
 const AERO_FT = { SBMT: 2371, SBSP: 2631, SBGR: 2461 };           // elevação do campo em pés (AISWEB/ROTAER)
 const AERO_SITE = { SBMT: ["marte", "Campo de Marte", "12/30"], SBSP: ["congonhas", "Congonhas", "17R/35L"], SBGR: ["guarulhos", "Guarulhos", "10L/28R"] };
@@ -889,7 +906,8 @@ function buildWorld(cell, treeFrac) {
   const B = MAPSPEC.map;
   for (let j = 0, k = 0; j < N; j++) for (let i = 0; i < N; i++, k++) {
     const x = -HALF + i * cell, z = -HALF + j * cell;
-    hgt[k] = Math.max(LAND_MIN, demHeight(x, z) + (fbm(x * 0.004 + 1.7, z * 0.004 - 3.1, 3) - 0.5) * 1.2);
+    hgt[k] = Math.max(LAND_MIN, reliefY(demHeight(x, z), x, z) + (fbm(x * 0.004 + 1.7, z * 0.004 - 3.1, 3) - 0.5) * 1.2);
+    const ef = smooth(HALF - 800, HALF - 60, Math.max(Math.abs(x), Math.abs(z))); if (ef > 0) hgt[k] = lerp(hgt[k], Math.min(hgt[k], 28), ef);   // na borda do mundo as serras descem até o horizonte, em vez de acabar num paredão
     cls[k] = (x < B.x0 || x > B.x1 || z < B.z0 || z > B.z1) ? CLS.APRON : CLS.URBAN;
   }
   // áreas verdes e aeroportos (classes)
@@ -919,8 +937,9 @@ function buildWorld(cell, treeFrac) {
   }
   // aeroportos: pista e 60 m em volta nivelados na elevação do campo, com transição de 120 m
   for (const rw of GEODATA.runways) {
-    const h = ftToY(AERO_FT[rw.icao]), r0 = rw.w / 2 + 60, r1 = r0 + 120;
-    forSegCells(rw.a[0], rw.a[1], rw.b[0], rw.b[1], r1, (k, d) => { hgt[k] = lerp(h, hgt[k], smooth(r0, r1, d)); if (cls[k] !== CLS.APRON && d <= r0) cls[k] = CLS.AERO; });
+    // o campo fica na elevação real; em volta, uma rampa larga (600 m) até o chão achatado — Congonhas vira um planalto suave, não uma mesa. O canal e o barranco dos rios não entram.
+    const h = ftToY(AERO_FT[rw.icao]), r0 = rw.w / 2 + 60, r1 = r0 + (rw.icao === "SBMT" ? 120 : 600);
+    forSegCells(rw.a[0], rw.a[1], rw.b[0], rw.b[1], r1, (k, d) => { if (edgeD[k] < BK + 4 || lakeM[k]) return; hgt[k] = lerp(h, hgt[k], smooth(r0, r1, d)); if (cls[k] !== CLS.APRON && d <= r0) cls[k] = CLS.AERO; });
   }
   // aplaina os lugares de pouso
   const flat = (x, z, r, hT) => {
