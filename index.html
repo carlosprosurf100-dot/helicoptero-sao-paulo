@@ -137,7 +137,7 @@ table.res{width:100%;border-collapse:collapse;margin:10px 0 2px;font-size:13px;}
   <div>
     <div id="cards" class="cards"></div>
     <div class="opts">
-      <button class="chip" id="oTilt">Giroscópio</button><button class="chip" id="oFps"></button><button class="chip" id="oPed"></button><button class="chip" id="oSim"></button><button class="chip" id="oGfx"></button><button class="chip" id="oShd"></button><button class="chip" id="oRep"></button><button class="chip" id="oSnd"></button>
+      <button class="chip" id="oTilt">Giroscópio</button><button class="chip" id="oFps"></button><button class="chip" id="oPane"></button><button class="chip" id="oPed"></button><button class="chip" id="oSim"></button><button class="chip" id="oGfx"></button><button class="chip" id="oShd"></button><button class="chip" id="oRep"></button><button class="chip" id="oSnd"></button>
       <span class="st" id="oStamps"></span>
     </div>
     <div id="sobre" class="sobre">Mapa: © OpenStreetMap contributors. · Relevo: Terrain Tiles — Mapzen/AWS. · Corredores e pontos: AIC N 29/26 (DECEA), em vigor em 26/11/2026. Não usar para navegação.</div>
@@ -180,7 +180,7 @@ table.res{width:100%;border-collapse:collapse;margin:10px 0 2px;font-size:13px;}
    SÃO PAULO — Robinson R22 sobre a cidade (derivado do Terra Vermelha 1.4)
    Núcleo: constantes da física, utilidades, ruído e estado global.
    ========================================================================= */
-const VERSION = "0.5";
+const VERSION = "0.6";
 const SCRIPT_T0 = performance.now();
 // nome do jogo ainda não decidido: tudo que mostra a marca lê daqui
 const BRAND = { t1: "SÃO", t2: "PAULO", sub: "Robinson R22 · São Paulo" };
@@ -283,7 +283,7 @@ let camMode = 0;
 
 // ---- Progresso salvo no aparelho ----
 const SAVE_KEY = "heli_sp_v1";      // chave própria: o Terra Vermelha pode estar no mesmo endereço
-const OPT0 = { autoPedal: false, gfx: -1, sound: true, sim: false, shd: 1, rep: 1, fps: 0 };
+const OPT0 = { autoPedal: false, gfx: -1, sound: true, sim: false, shd: 1, rep: 1, fps: 0, pane: 0 };
 let save = { medals: {}, best: {}, stamps: {}, opt: Object.assign({}, OPT0) };
 try { const s = JSON.parse(localStorage.getItem(SAVE_KEY) || "null"); if (s) { save = Object.assign(save, s); save.opt = Object.assign({}, OPT0, s.opt || {}); } } catch (_) { }
 function persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (_) { } }
@@ -2737,7 +2737,7 @@ function carsPlace() {
     let k = c.seg; while (k > 0 && r.cum[k] > c.s) k--; while (k < r.cum.length - 2 && r.cum[k + 1] < c.s) k++; c.seg = k;
     const a = r.pts[k], b = r.pts[k + 1], L = r.cum[k + 1] - r.cum[k] || 1, t = (c.s - r.cum[k]) / L, ux = (b[0] - a[0]) / L, uz = (b[1] - a[1]) / L;
     const x = a[0] + (b[0] - a[0]) * t + (-uz) * c.dir * c.off, z = a[1] + (b[1] - a[1]) * t + ux * c.dir * c.off, yp = roadYAt(r.prof, c.s, c.pk), y = lerp(roadGround(r, x, z), yp, clamp(roadYAt.e, 0, 1)) - 0.18; c.pk = roadYAt.k;   // em ponte o carro sobe com a pista
-    d.position.set(x, y, z); d.rotation.set(0, -Math.atan2(uz * c.dir, ux * c.dir), 0); d.updateMatrix(); CT.cars.setMatrixAt(i, d.matrix);
+    c.x = x; c.z = z; d.position.set(x, y, z); d.rotation.set(0, -Math.atan2(uz * c.dir, ux * c.dir), 0); d.updateMatrix(); CT.cars.setMatrixAt(i, d.matrix);
   }
   CT.cars.instanceMatrix.needsUpdate = true;
 }
@@ -2905,7 +2905,7 @@ const TOWER_STYLE = {
 function buildCity() {
   const t0 = performance.now();
   const plan = cityPlan(CITY_SEED); CITYSP.plan = plan; CITYSP.n = plan.n; CITYSP.hash = plan.hash;
-  MAT.bld = facadeMaterial();
+  MAT.bld = facadeMaterial(); CITYSP.helis = [];
   const rng = mkRng(CITY_SEED + 1), B = plan.b, stats = CITYSP.stats = { helipads: 0, roofBoxes: 0, gables: 0 };
   const acc = new Map(), sky = new CityAcc(0, 0), WHITE = [1, 1, 1];
   const get = (cx, cz) => { const k = cx * 100000 + cz; let a = acc.get(k); if (!a) acc.set(k, a = new CityAcc(cx, cz)); return a; };
@@ -2934,7 +2934,7 @@ function buildCity() {
     const hpad = mn >= 17 && squarish && rng() < pHeli;
     const crown = kind === 0 && h > 40 && !hpad ? 3 + rng() * 3.5 : 0, mt = top - crown;   // a altura do plano inclui a casa de máquinas das torres
     A.walls(x0, x1, z0, z1, yb, mt, facUv, 1 - (mt - yb) / 26.4, 1, col, lay, 0.6);
-    if (hpad) { A.top(x0, x1, z0, z1, mt, WHITE, FAC.HELI, 0, 0); stats.helipads++; }
+    if (hpad) { A.top(x0, x1, z0, z1, mt, WHITE, FAC.HELI, 0, 0); stats.helipads++; CITYSP.helis.push({ x, z, y: mt, r: mn * 0.42 }); }
     else if (kind === 2 && rng() < 0.5) A.top(x0, x1, z0, z1, mt, tone(WHITE, 0.82 + rng() * 0.18), FAC.TILE, 32, 7);
     else A.top(x0, x1, z0, z1, mt, pick(CITY_TINT.slab), FAC.SLAB, 24, 24);
     addSolid({ x, z, hw: w / 2, hd: d / 2, rot: 0, top: mt, name: "um prédio" });
@@ -2990,7 +2990,8 @@ function cityTrees() {
 }
 
 function cityUpdate(dt) {
-  if (CT.cars) { for (const c of CT.list) { c.s += c.dir * c.v * dt; const L = CT.roads[c.ri].L; if (c.s < 0) { c.s = 0; c.dir = 1; } else if (c.s > L) { c.s = L; c.dir = -1; } } carsPlace(); }
+  if (CT.cars) { const low = heli && !heli.done && heli.y - baseH(heli.x, heli.z) < 14; for (const c of CT.list) { if (low && Math.hypot(c.x - heli.x, c.z - heli.z) < 42) continue;   // o trânsito para quando o helicóptero desce na pista
+      c.s += c.dir * c.v * dt; const L = CT.roads[c.ri].L; if (c.s < 0) { c.s = 0; c.dir = 1; } else if (c.s > L) { c.s = L; c.dir = -1; } } carsPlace(); }
   if (!CITYSP.chunks.length || !camera) return;
   CITYSP.vt = (CITYSP.vt || 0) - dt; if (CITYSP.vt > 0 && dt < 0.5) return; CITYSP.vt = 0.25;
   const cx = camera.position.x, cz = camera.position.z, R = (GFX.cityRange || 2200) + 710;
@@ -3117,7 +3118,7 @@ function systemsUpdate(dt) { slingUpdate(dt); peopleUpdate(dt); washUpdate(dt); 
 function systemsReset() { cityReset(); slingOff(); peopleSet([]); rainSet(false); }
 
 /* =========================================================================
-   MISSÕES — por enquanto só o voo livre; as missões de São Paulo entram na etapa 3.
+   MISSÕES — apoio comum e os voos livres; os trabalhos de São Paulo ficam em 76_missions_sp.js.
    ========================================================================= */
 const fmtT = s => { s = Math.max(0, s); return Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0"); };
 function landedAt(x, z, r, y) { const h = heli; return h.onGround && Math.hypot(h.vx, h.vz) < 0.4 && Math.hypot(h.x - x, h.z - z) <= r && (y === undefined || Math.abs(h.y - CG_GROUND - y) < 1.9); }
@@ -3143,7 +3144,7 @@ function livreFrom(siteKey, label, id) {
     blurb: "Decole de " + label + " e vá aonde quiser: marginais, Paulista, estádios, represas. Cada lugar novo em que você pousa vira um carimbo.",
     desc: "São Paulo encolhida quatro vezes no plano, com prédios e corredores em tamanho real. Sem relógio. O botão de ação troca a hora do dia.",
     goals: ["Pousar em lugares novos e carimbar o passaporte", "Ou só voar"],
-    tips: ["Os helipontos de cobertura (Faria Lima, Berrini, hospitais) pedem chegada alta e descida na vertical.", "Marte e Congonhas têm pista: pouse no heliponto ao lado do terminal.", "Os corredores de helicóptero e o rádio entram na próxima etapa."],
+    tips: ["Os helipontos de cobertura (Faria Lima, Berrini, hospitais) pedem chegada alta e descida na vertical.", "Marte e Congonhas têm pista: pouse no heliponto ao lado do terminal.", "Com a Pane surpresa ligada no menu, o motor pode parar em qualquer voo: tenha sempre um lugar de pouso em vista."],
     focus: () => { const s = SITES[siteKey]; return { x: s.x, y: s.y + 40, z: s.z, r: 500, h: 160 }; },
     setup(M) { M.todI = 0; },
     action(M) { return { label: "MUDAR HORA", fire() { const K = ["morning", "noon", "golden", "night", "dawn"]; M.todI = (M.todI + 1) % K.length; setTimeOfDay(K[M.todI]); toast(TOD[K[M.todI]].name, "ok", 2); } }; },
@@ -3230,6 +3231,402 @@ const glideDist = ft => 757 + (ft - 700) * 0.93, glideTime = ft => 8.5 + ft * FT
 
 
 /* =========================================================================
+   MISSÕES DE SÃO PAULO — táxi aéreo, resgate, reportagem, três de polícia e a pane na marginal.
+   Entram na lista antes dos voos livres. Mesma forma das missões do primeiro jogo: setup, update, hud,
+   markers, result. Aqui também mora a PANE SURPRESA (chave do menu): com ela ligada, um voo em cada
+   três perde o motor em pleno voo, em qualquer trabalho ou voo livre.
+
+   As duas missões de corredor (rádio, carta móvel, pontos de notificação) ficam para a etapa dos corredores.
+   ========================================================================= */
+
+/* ---------------- malha de ruas grandes: por onde um carro consegue ir de um ponto a outro ---------------- */
+const RG = { nodes: null };
+function roadGraph() {
+  if (RG.nodes) return RG;
+  const N = RG.nodes = [], hash = new Map(), cell = 24, key = (x, z) => Math.floor(x / cell) * 4096 + Math.floor(z / cell);
+  GEODATA.roads.forEach((r, ri) => {
+    if (r.cls === "taxi" || !r.prof) return; const P = r.prof, v = r.cls === "avenida" ? 15 : r.cls === "ponte" ? 13 : 24; let prev = -1;   // m/s: 29 nós na avenida, 47 na marginal
+    for (let i = 0; i < P.n; i++) {
+      const id = N.length; N.push({ x: P.x[i], z: P.z[i], y: P.y[i], v, ri, cls: r.cls, e: [] });
+      if (prev >= 0) { const d = P.s[i] - P.s[i - 1]; N[prev].e.push([id, d]); N[id].e.push([prev, d]); }
+      prev = id; const k = key(P.x[i], P.z[i]); let l = hash.get(k); if (!l) hash.set(k, l = []); l.push(id);
+    }
+  });
+  for (let a = 0; a < N.length; a++) {                           // vias que se tocam viram cruzamento (menos ponte sobre marginal: alturas diferentes)
+    const n = N[a], ci = Math.floor(n.x / cell), cj = Math.floor(n.z / cell);
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const b of hash.get((ci + i) * 4096 + cj + j) || []) {
+      if (b <= a || N[b].ri === n.ri || Math.abs(N[b].y - n.y) > 2.5) continue; const d = Math.hypot(N[b].x - n.x, N[b].z - n.z);
+      if (d < 22) { n.e.push([b, d + 8]); N[b].e.push([a, d + 8]); }
+    }
+  }
+  return RG;
+}
+function roadNearest(x, z, ok) { const N = roadGraph().nodes; let b = -1, bd = 1e9; for (let i = 0; i < N.length; i++) { if (ok && !ok(N[i])) continue; const d = Math.hypot(N[i].x - x, N[i].z - z); if (d < bd) { bd = d; b = i; } } return b; }
+// menor caminho de um nó a todos os outros (Dijkstra com fila em monte)
+function roadDist(src) {
+  const N = roadGraph().nodes, D = new Float32Array(N.length).fill(1e9), prev = new Int32Array(N.length).fill(-1), H = [[0, src]]; D[src] = 0;
+  while (H.length) {
+    const top = H[0], last = H.pop(); if (H.length) { H[0] = last; let i = 0; for (;;) { let m = i; const l = 2 * i + 1, r = l + 1; if (l < H.length && H[l][0] < H[m][0]) m = l; if (r < H.length && H[r][0] < H[m][0]) m = r; if (m === i) break; [H[i], H[m]] = [H[m], H[i]]; i = m; } }
+    const [d, u] = top; if (d > D[u]) continue;
+    for (const [v, w] of N[u].e) if (d + w < D[v]) { D[v] = d + w; prev[v] = u; H.push([D[v], v]); let i = H.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (H[p][0] <= H[i][0]) break; [H[i], H[p]] = [H[p], H[i]]; i = p; } }
+  }
+  return { D, prev };
+}
+function roadPath(R, to) { const N = RG.nodes, out = []; for (let u = to; u >= 0; u = R.prev[u]) out.push(N[u]); return out.reverse(); }
+
+/* ---------------- lugares ---------------- */
+// ponto numa via pelo nome: frac = posição ao longo dela (0..1), off = desvio para o lado (m)
+function roadSpot(re, frac, off) {
+  let r = null; for (const q of GEODATA.roads) if (re.test(q.name) && q.prof && (!r || q.prof.s[q.prof.n - 1] > r.prof.s[r.prof.n - 1])) r = q;
+  const P = r.prof, i = clamp(Math.round(frac * (P.n - 1)), 1, P.n - 2), tl = Math.hypot(P.x[i + 1] - P.x[i - 1], P.z[i + 1] - P.z[i - 1]) || 1, ux = (P.x[i + 1] - P.x[i - 1]) / tl, uz = (P.z[i + 1] - P.z[i - 1]) / tl;
+  const x = P.x[i] - uz * (off || 0), z = P.z[i] + ux * (off || 0);
+  return { x, z, y: off ? Math.max(baseH(x, z), waterLevel) : P.y[i], ux, uz, road: r, i };
+}
+// lugar livre para pousar num cruzamento de ruas: sem prédio, árvore, avenida ou ladeira a menos de 10 m
+function freeAt(x, z) {
+  if (!inMap(x, z, -60) || landClass(x, z) !== CLS.URBAN || nogo(x, z) || terrainSlopeDeg(x, z) > 5) return false;
+  const y = terrainRaw(x, z);
+  for (let a = 0; a < 8; a++) { const px = x + Math.cos(a * 0.785) * 10, pz = z + Math.sin(a * 0.785) * 10; if (hitSolid(px, pz, -999, 999) || treeHit(px, y + 3, pz)) return false; }
+  return !hitSolid(x, z, -999, 999) && !treeHit(x, y + 3, z);
+}
+function streetSpot(x, z, skip) {
+  const MB = MAPSPEC.map, i0 = Math.round((x - MB.x0) / LOT), j0 = Math.round((z - MB.z0) / LOT); let best = null;
+  for (let r = 0; r <= 6 && !best; r++) for (let i = -r; i <= r; i++) for (let j = -r; j <= r; j++) {
+    if (Math.max(Math.abs(i), Math.abs(j)) !== r) continue; const px = MB.x0 + (i0 + i) * LOT, pz = MB.z0 + (j0 + j) * LOT;
+    if ((skip || []).some(q => Math.hypot(q.x - px, q.z - pz) < 150) || !freeAt(px, pz)) continue;
+    const d = Math.hypot(px - x, pz - z); if (!best || d < best.d) best = { x: px, z: pz, y: terrainRaw(px, pz), d };
+  }
+  return best;
+}
+// heliponto de cobertura (prédio gerado) mais perto de um ponto
+function rooftopPad(x, z) { let b = null; for (const h of CITYSP.helis || []) { const d = Math.hypot(h.x - x, h.z - z); if (!b || d < b.d) b = { x: h.x, z: h.z, y: h.y, pad: Math.max(6, h.r), d }; } return b; }
+// laje de prédio médio, livre no meio, mais perto de um ponto (para deixar uma equipe)
+function rooftopFlat(x, z) {
+  let b = null;
+  for (const s of SOLIDS) { if (s.name !== "um prédio" || s.hw < 9 || s.hd < 9) continue; const h = s.top - terrainRaw(s.x, s.z); if (h < 25 || h > 70) continue; const d = Math.hypot(s.x - x, s.z - z); if (b && d >= b.d) continue; if (Math.abs(groundH(s.x, s.z, 999) - s.top) > 0.3) continue; b = { x: s.x, z: s.z, y: s.top, pad: Math.min(s.hw, s.hd), d }; }
+  return b;
+}
+
+/* ---------------- carros de missão ---------------- */
+function carMesh(col, police) {
+  const g = new GB(); g.box(0, 0.3, 0, 4.4, 0.75, 1.85, col); g.box(-0.2, 1.05, 0, 2.3, 0.6, 1.65, 0x1c2630);
+  const m = g.mesh(MAT.flat), l = new GB(); l.box(2.2, 0.55, 0.6, 0.12, 0.2, 0.36, 0xfff2c0); l.box(2.2, 0.55, -0.6, 0.12, 0.2, 0.36, 0xfff2c0); l.box(-2.2, 0.6, 0.62, 0.1, 0.18, 0.3, 0xff2a1a); l.box(-2.2, 0.6, -0.62, 0.1, 0.18, 0.3, 0xff2a1a);
+  m.add(new THREE.Mesh(l.geo(), MAT.glow));
+  if (police) { const a = new GB(), b = new GB(); a.box(-0.2, 1.66, 0.36, 0.5, 0.2, 0.6, 0x3060ff); b.box(-0.2, 1.66, -0.36, 0.5, 0.2, 0.6, 0xff3020); m.userData.bar = [new THREE.Mesh(a.geo(), MAT.glow), new THREE.Mesh(b.geo(), MAT.glow)]; m.add(m.userData.bar[0]); m.add(m.userData.bar[1]); }
+  return m;
+}
+function carPut(m, x, y, z, yaw) { m.position.set(x, y, z); m.rotation.y = -yaw; }
+function policeBlink(list) { const on = (tSim * 5 | 0) % 2; for (const m of list) if (m.userData.bar) { m.userData.bar[0].visible = !!on; m.userData.bar[1].visible = !on; } }
+
+/* ---------------- onde o helicóptero pousou (pane) ---------------- */
+function whereLanded(td) {
+  const x = td.x, z = td.z, cls = landClass(x, z);
+  for (const k of STAMP_KEYS) { const s = SITES[k]; if (s && Math.hypot(x - s.x, z - s.z) < (s.pad || 8) + 4 && Math.abs(td.y - s.y) < 2) return { open: true, txt: "em " + s.name }; }
+  if (td.y - baseH(x, z) > 3) { const hp = (CITYSP.helis || []).find(h => Math.hypot(x - h.x, z - h.z) < h.r + 3 && Math.abs(td.y - h.y) < 1.5), br = hitSolid(x, z, td.y - 2, td.y - 0.5); return hp ? { open: true, txt: "num heliponto de cobertura" } : br && br.name === "uma ponte" ? { open: true, txt: "em cima de uma ponte" } : { open: false, txt: "no teto de um prédio" }; }
+  if (cls === CLS.AERO) return { open: true, txt: "num aeroporto" };
+  if (cls === CLS.PARK || cls === CLS.FOREST) return { open: true, txt: "num parque" };
+  if (riverE(x, z) < BANK_W) return { open: true, txt: "no barranco do rio" };
+  for (const r of GEODATA.roads) if (r.cls !== "taxi" && polyDist(r.pts, x, z) < r.w / 2 + 2) return { open: true, txt: "na pista da " + r.name };
+  return { open: false, txt: streetAt(x, z) ? "no meio da rua" : "num quintal" };
+}
+
+/* ---------------- pane surpresa ---------------- */
+function paneArm(M, D) { M.sp = save.opt.pane && !D.noPane && Math.random() < 0.34 ? 35 + Math.random() * 150 : 0; M.air = 0; }   // segundos de voo até a pane (0 = este voo não tem)
+function paneMaybe(M, dt, st) {
+  if (!M.sp || M.cut) return; if (!heli.onGround) M.air += dt;
+  if (M.air < M.sp || heli.onGround || st.agl < 250) return;      // só em voo, com altura para reagir
+  autoCut(M, "PANE DE MOTOR — escolha um lugar e pouse"); M.surprise = true; M.engMsg = "PANE — COLETIVO EMBAIXO, ESCOLHA ONDE POUSAR"; HELI.aim = null;
+}
+function paneUpdate(M, dt, st) {
+  autoTrack(M, dt, st, true);
+  if (heli.onGround && Math.hypot(heli.vx, heli.vz) < 0.5 && M.lastTd) {
+    M.g = gradeGlide(M, M.lastTd, null); M.zone = whereLanded(M.lastTd); save.panes = (save.panes || 0) + 1; persist();
+    missionEnd(true, "Pane surpresa: pouso " + M.zone.txt + ", sem motor. Panes sobrevividas: " + save.panes + ".");
+  }
+}
+function paneHud(M) { return { obj: "PANE: escolha um lugar e pouse", sub: "Coletivo embaixo, 65 nós, flare perto de 85 pés", timer: M.cutT, info: "Rotor " + fmt(heli.rpm) + "% · " + fmt(stateVals().agl) + " pés" }; }
+function paneRows(M) { const g = M.g || { vsi: 999, gs: 99, lo: 0, hi: 0 }; return [["Onde pousou", M.zone ? M.zone.txt : (M.where || "—")], ["Toque", fmt(g.vsi) + " pés/min a " + fmt(g.gs) + " kt"], ["Rotor no planeio", fmt(g.lo) + " a " + fmt(g.hi) + "%"], ["Tempo de reação no coletivo", M.react >= 0 ? fmt(M.react, 1) + " s" : "não baixou"]]; }
+function paneResult(M) { const g = M.g || { vsi: 999 }; return { medal: M.zone && M.zone.open && g.vsi <= 300 ? 3 : g.vsi <= 400 ? 2 : 1, rows: paneRows(M).concat([["Dica", g.hint || "—"], ["Panes sobrevividas", String(save.panes || 0)], ["Ouro", "área aberta, até 300 pés/min"], ["Prata", "até 400 pés/min"]]) }; }
+function hudInfo(M) { return M && M.surprise ? paneHud(M) : (M && mission && mission.hud ? mission.hud(M) : {}); }
+
+const LOADED = 1.12;      // passageiro ou paciente a bordo: 12% mais peso
+
+const SP_MISSIONS = [
+  /* 1. táxi aéreo ------------------------------------------------------- */
+  {
+    id: "taxi", name: "Ponte aérea", tag: "Táxi aéreo", tod: "morning", wind: { kt: 7, from: 120 }, startAt: "faria_lima",
+    blurb: "Três corridas saindo da cobertura da Faria Lima: Congonhas, um heliponto no alto da Paulista e, para fechar, Guarulhos.",
+    desc: "A executiva já está a bordo no heliponto da Faria Lima. Leve-a a Congonhas; lá embarca um médico com destino a uma cobertura na Avenida Paulista; de lá, um casal de malas prontas para Guarulhos. Quem chega dentro do tempo e pousa macio paga gorjeta cheia.",
+    goals: ["Pousar dentro do círculo em cada destino e esperar o desembarque", "Ficar pousado até o próximo passageiro embarcar", "Fazer as três corridas"],
+    tips: ["Cobertura: chegue alto e devagar, e desça na vertical só nos últimos metros.", "A Paulista fica no espigão, o ponto mais alto da cidade: as antenas com luz vermelha marcam o lugar.", "Guarulhos é longe (6 km): suba para 3.000 pés e ande a 80 nós. Com passageiro sobra menos potência."],
+    focus: () => { const s = SITES.faria_lima; return { x: s.x, y: s.y + 20, z: s.z, r: 420, h: 150 }; },
+    setup(M) {
+      const pa = geoToWorld(-23.5614, -46.6559), rp = rooftopPad(pa[0], pa[1]) || SITES.hc, cg = SITES.congonhas, gr = SITES.guarulhos;
+      M.legs = [{ site: { x: cg.x, z: cg.z, y: cg.y, pad: cg.pad, name: "Congonhas" }, who: "A executiva", par: 130 }, { site: Object.assign({ name: "Cobertura na Av. Paulista" }, rp), who: "O médico", par: 150 }, { site: { x: gr.x, z: gr.z, y: gr.y, pad: gr.pad, name: "Guarulhos" }, who: "O casal de malas prontas", par: 300 }];
+      M.i = 0; M.legT = 0; M.tips = 0; M.vsi = 0; M.worst = 0; M.rows = []; M.state = "fly"; heli.baseK = LOADED; heli.massK = LOADED;
+      toast("A executiva já está a bordo. Congonhas fica 1,5 km a sudeste.", "ok", 7);
+    },
+    touch(M, td) { M.vsi = td.vsi; M.worst = Math.max(M.worst, td.vsi); },
+    update(M, dt) {
+      const L = M.legs[M.i], s = L.site;
+      if (M.state === "fly") {
+        M.legT += dt;
+        if (hold(M, "ds", landedAt(s.x, s.z, s.pad + 1.5, s.y), dt, 2.2, "DESEMBARQUE")) {
+          const tT = 100 * clamp(1 - (M.legT - L.par) / L.par, 0, 1), tL = 100 * clamp(1 - (M.vsi - 120) / 260, 0, 1), tip = Math.round((tT + tL) / 5) * 5;
+          M.tips += tip; M.rows.push([L.who, "R$ " + tip]); M.ds = 0; heli.baseK = 1; heli.massK = 1; sfx.chime();
+          if (M.i === M.legs.length - 1) { missionEnd(true, "Três corridas feitas. Gorjetas do dia: R$ " + M.tips + "."); return; }
+          toast(L.who + " desceu: gorjeta de R$ " + tip + ".", "ok", 4); M.state = "board";
+        }
+      } else {
+        const N = M.legs[M.i + 1];
+        if (hold(M, "bd", landedAt(s.x, s.z, s.pad + 3, s.y), dt, 3, "EMBARQUE")) { M.i++; M.legT = 0; M.bd = 0; M.state = "fly"; heli.baseK = LOADED; heli.massK = LOADED; sfx.chime(); toast(N.who + " embarcou. Destino: " + N.site.name + ".", "ok", 6); }
+      }
+    },
+    hud(M) {
+      const L = M.legs[M.i];
+      return M.state === "fly" ? { obj: "Leve a: " + L.site.name, sub: L.who, prog: [M.i, 3], timer: M.legT, info: "Gorjeta cheia até " + fmtT(L.par) + " · total R$ " + M.tips }
+        : { obj: "Espere o próximo passageiro", sub: "Fique pousado no heliponto", prog: [M.i + 1, 3], info: "Gorjetas até agora: R$ " + M.tips };
+    },
+    markers(M) { const s = M.legs[M.i].site; return [{ x: s.x, y: s.y, z: s.z, label: s.name, r: s.pad }]; },
+    result(M) { return { medal: M.tips >= 450 ? 3 : M.tips >= 300 ? 2 : 1, rows: M.rows.concat([["Total de gorjetas", "R$ " + M.tips], ["Pouso mais duro", fmt(M.worst) + " pés/min"], ["Ouro", "R$ 450"], ["Prata", "R$ 300"]]) }; }
+  },
+  /* 2. resgate ---------------------------------------------------------- */
+  {
+    id: "plantao", name: "Plantão do HC", tag: "Resgate aeromédico", tod: "golden", wind: { kt: 8, from: 250, gust: 2 }, startAt: "hc",
+    blurb: "Três chamados e nenhum lugar fácil: o acostamento da Marginal Tietê, o gramado do Pacaembu e uma esquina entre os prédios do Centro.",
+    desc: "Você começa no heliponto da cobertura do Hospital das Clínicas. A central passa um chamado por vez: pouse ao lado do ferido, espere o embarque e traga de volta para a cobertura do hospital. O relógio de cada chamado corre desde o toque do rádio.",
+    goals: ["Pousar no local do chamado e esperar o embarque (3 s)", "Pousar no heliponto da cobertura do HC para entregar", "Atender os três chamados, cada um em menos de 6 minutos e meio"],
+    tips: ["Na marginal o trânsito para quando o helicóptero desce, mas há ponte por perto: olhe antes de baixar.", "No estádio, chegue alto e desça por dentro da arquibancada.", "Na esquina do Centro só há espaço na vertical: prédio dos quatro lados e árvore na calçada."],
+    focus: () => { const t = SITES.hc; return { x: t.x, y: t.y + 10, z: t.z, r: 320, h: 110 }; },
+    setup(M) {
+      const mg = roadSpot(/^Marginal Tietê/, 0.5, 0), pc = SITES.pacaembu, ce = geoToWorld(-23.5440, -46.6420), es = streetSpot(ce[0], ce[1]) || { x: SITES.se.x, z: SITES.se.z, y: SITES.se.y }, hs = SITES.hc;
+      // a marginal mais perto do hospital: trecho da pista da margem do Tietê à altura do Campo de Marte
+      const N = roadGraph().nodes, mi = roadNearest(SITES.marte.x, SITES.marte.z + 200, n => n.cls === "marginal"), mn = mi >= 0 ? N[mi] : mg;
+      M.calls = [
+        { name: "Marginal Tietê", txt: "Central: colisão de moto na Marginal Tietê, pista junto ao Campo de Marte.", x: mn.x, z: mn.z, y: mn.y - 0.4, r: 11 },
+        { name: "Gramado do Pacaembu", txt: "Central: jogador caído no gramado do Pacaembu.", x: pc.x, z: pc.z, y: pc.y, r: 12 },
+        { name: "Esquina no Centro", txt: "Central: pedestre atropelado numa esquina do Centro, entre os prédios.", x: es.x, z: es.z, y: es.y, r: 9 }];
+      M.team = [{ x: hs.x + 9.5, z: hs.z + 4, y: hs.y, col: 0xf4f4f0, face: 0 }, { x: hs.x + 9.5, z: hs.z + 5.6, y: hs.y, col: 0x2e9a6a, face: 0 }];
+      M.i = 0; M.aboard = false; M.callT = 0; M.worst = 0; M.times = [];
+      this.call(M);
+    },
+    call(M) {
+      const c = M.calls[M.i]; M.callT = 0;
+      M.ppl = M.team.concat([{ x: c.x + c.r - 3, z: c.z + 3, y: c.y, col: 0xf2c230, wave: true }, { x: c.x + c.r - 2, z: c.z + 4.6, y: c.y, col: 0xe8432e, s: 0.9 }]);
+      peopleSet(M.ppl); sfx.beep(880, 0.12, 0.2); toast(c.txt, "warn", 7);
+    },
+    touch(M, td) { M.worst = Math.max(M.worst, td.vsi); },
+    update(M, dt) {
+      const c = M.calls[M.i], hs = SITES.hc; M.callT += dt;
+      if (M.callT > 390) { missionEnd(false, "Demorou demais: a ambulância de rua chegou antes e o chamado foi cancelado."); return; }
+      if (!M.aboard) {
+        if (hold(M, "bd", landedAt(c.x, c.z, c.r + 1.5, c.y), dt, 3, "EMBARQUE")) { M.aboard = true; M.bd = 0; heli.baseK = LOADED; heli.massK = LOADED; M.ppl[3].gone = true; sfx.chime(); toast("Paciente a bordo. De volta para a cobertura do HC!", "ok", 5); }
+      } else if (hold(M, "ds", landedAt(hs.x, hs.z, hs.pad + 1.5, hs.y), dt, 2, "ENTREGA")) {
+        M.times.push(M.callT); M.aboard = false; M.ds = 0; heli.baseK = 1; heli.massK = 1; sfx.chime(); M.i++;
+        if (M.i >= M.calls.length) { M.i = M.calls.length - 1; missionEnd(true, "Três chamados, três pacientes entregues no centro cirúrgico."); return; }
+        this.call(M);
+      }
+    },
+    hud(M) {
+      const c = M.calls[M.i], n = M.times.length;
+      return M.aboard ? { obj: "Leve o paciente ao HC", sub: "Heliponto na cobertura do hospital", prog: [n, 3], timer: M.callT, info: "Tempo total " + fmtT(M.t) }
+        : { obj: "Chamado: " + c.name, sub: "Pouse ao lado e espere o embarque", prog: [n, 3], timer: M.callT, info: "Tempo total " + fmtT(M.t) };
+    },
+    markers(M) { const c = M.calls[M.i], hs = SITES.hc; return M.aboard ? [{ x: hs.x, y: hs.y, z: hs.z, label: "Hospital das Clínicas", r: hs.pad }] : [{ x: c.x, y: c.y, z: c.z, label: "Chamado", r: c.r, color: 0xffc14a }]; },
+    result(M) { return { medal: M.t <= 540 && M.worst <= 250 ? 3 : M.t <= 780 ? 2 : 1, rows: M.times.map((t, i) => ["Chamado " + (i + 1), fmtT(t)]).concat([["Tempo total", fmtT(M.t)], ["Pouso mais duro", fmt(M.worst) + " pés/min"], ["Ouro", "9:00 e pousos até 250 pés/min"], ["Prata", "13:00"]]) }; }
+  },
+  /* 3. reportagem ------------------------------------------------------- */
+  {
+    id: "aovivo", name: "Trânsito ao vivo", tag: "Reportagem", tod: "golden", wind: { kt: 6, from: 100 }, startAt: "marte",
+    blurb: "Hora do rush. O telejornal entra ao vivo em quatro congestionamentos, um depois do outro, e a câmera é o seu nariz.",
+    desc: "A cada chamada da redação você tem um tempo para chegar ao congestionamento. Quando o relógio zera, a entrada ao vivo dura 15 segundos: só vale o tempo em que você está parado (até 12 nós), de frente para o alvo, a uma distância de 60 a 280 m e entre 130 e 650 pés acima dele.",
+    goals: ["Chegar a cada ponto antes da entrada ao vivo", "Ficar parado e com o nariz no alvo durante os 15 s no ar", "Somar pelo menos 20 s no ar nos quatro pontos"],
+    tips: ["Chegue antes e já pare enquadrado: frear em cima da hora custa segundos de transmissão.", "Parado a 300 pés fora do efeito solo o R22 pede quase toda a potência: nada de puxar coletivo de uma vez.", "Com vento, aproe o vento e deixe o alvo um pouco de lado dentro do quadro."],
+    focus: () => { const t = SITES.marte; return { x: t.x, y: t.y + 20, z: t.z, r: 420, h: 140 }; },
+    setup(M) {
+      const P = [["Marginal Tietê", roadSpot(/^Marginal Tietê/, 0.42)], ["Avenida 23 de Maio", roadSpot(/23 de Maio/, 0.5)], ["Radial Leste", roadSpot(/Radial Leste/, 0.5)], ["Marginal Pinheiros", roadSpot(/^Marginal Pinheiros/, 0.45)]];
+      M.pts = P.map(([name, q]) => ({ name, x: q.x, z: q.z, y: q.y, ux: q.ux, uz: q.uz, w: q.road.w }));
+      // o engarrafamento: carros parados nas duas mãos, 60 m para cada lado do ponto
+      const n = 26, im = new THREE.InstancedMesh(GEO.car, MAT.flat, n * M.pts.length), d = new THREE.Object3D(), col = new THREE.Color(), CC = [0xf4f2ec, 0xc23b2b, 0x2f6f9a, 0x4a4c52, 0xb9bec4, 0xe2b53a, 0x8f959c, 0x26364f]; let k = 0;
+      for (const p of M.pts) for (let i = 0; i < n; i++, k++) { const a = (i >> 1) * 5.6 - 34 + (i * 7 % 3) * 0.6, sd = i & 1 ? 1 : -1, lane = Math.min(p.w / 2 - 2, 3.2 + ((i >> 1) % 2) * 3.4) * sd, x = p.x + p.ux * a - p.uz * lane, z = p.z + p.uz * a + p.ux * lane; d.position.set(x, p.y + 0.05, z); d.rotation.set(0, -Math.atan2(p.uz * sd, p.ux * sd), 0); d.updateMatrix(); im.setMatrixAt(k, d.matrix); im.setColorAt(k, col.setHex(CC[(i * 5 + k) % CC.length])); }
+      im.frustumCulled = false; scene.add(im); M.props = [im];
+      M.i = 0; M.score = 0; M.live = 0; M.inF = false; M.rows = []; M.got = 0; this.next(M);
+    },
+    next(M) { const p = M.pts[M.i]; M.cd = Math.hypot(p.x - heli.x, p.z - heli.z) / 36 + 50; M.live = 0; M.got = 0; sfx.beep(880, 0.12, 0.2); toast("Redação: entrada ao vivo na " + p.name + " em " + fmtT(M.cd) + ".", "warn", 6); },
+    update(M, dt) {
+      const p = M.pts[M.i], dx = p.x - heli.x, dz = p.z - heli.z, d = Math.hypot(dx, dz), rel = wrapPi(Math.atan2(dz, dx) - heli.yaw), up = heli.y - p.y;
+      M.d = d; M.inF = !heli.onGround && d > 60 && d < 280 && up > 40 && up < 200 && Math.abs(rel) < d2r(22) && Math.hypot(heli.vx, heli.vz) / KT < 12;
+      if (M.cd > 0) { M.cd -= dt; if (M.cd <= 0) { toast("NO AR! Segure o quadro.", "ok", 3); sfx.chime(); } return; }
+      M.live += dt; if (M.inF) { M.score += dt; M.got += dt; }
+      if (M.live >= 15) {
+        M.rows.push([p.name, fmt(M.got) + " s no ar"]); M.i++;
+        if (M.i >= M.pts.length) { M.i = M.pts.length - 1; if (M.score >= 20) missionEnd(true, "Quatro entradas ao vivo, " + fmt(M.score) + " s de imagem no ar."); else missionEnd(false, "Só " + fmt(M.score) + " s de imagem aproveitável: o telejornal usou a câmera do estúdio."); return; }
+        this.next(M);
+      }
+    },
+    hud(M) {
+      const p = M.pts[M.i], info = "Alvo a " + fmt(M.d) + " m · no ar " + fmt(M.score) + " s";
+      if (M.cd > 0) return { obj: "Vá para: " + p.name, sub: M.inF ? "Enquadrado: espere a entrada ao vivo" : "Pare de frente para o engarrafamento, a 60–280 m", prog: [M.i, 4], timer: M.cd, info };
+      return { obj: M.inF ? "NO AR: segure o quadro" : "NO AR, FORA DE QUADRO", sub: "Parado, nariz no alvo, 130 a 650 pés acima dele", prog: [M.i, 4], timer: 15 - M.live, info };
+    },
+    markers(M) { const p = M.pts[M.i]; return [{ x: p.x, y: p.y, z: p.z, label: p.name, r: 14, tall: 120, color: M.inF ? 0x6fe06a : 0xffc14a }]; },
+    result(M) { return { medal: M.score >= 50 ? 3 : M.score >= 35 ? 2 : 1, rows: M.rows.concat([["Total no ar", fmt(M.score) + " de 60 s"], ["Ouro", "50 s"], ["Prata", "35 s"]]) }; }
+  },
+  /* 4. polícia: perseguição --------------------------------------------- */
+  {
+    id: "fugitivo", name: "Olho no fugitivo", tag: "Polícia · à noite", tod: "night", wind: { kt: 4, from: 60 }, startAt: "marte",
+    blurb: "Assalto a banco na Avenida Paulista. Um carro prata some pelas avenidas rumo à marginal, e de cima só você enxerga. Mantenha o farol nele até a barreira.",
+    desc: "Decole do Campo de Marte e ache o carro prata na Paulista, perto do MASP. Enquanto você estiver perto e com o nariz mais ou menos para ele, o farol segue o carro sozinho e as viaturas sabem onde ele está. Fora do foco por 15 segundos seguidos, ele some. Na marginal ele passa de 45 nós, e a barreira está montada no fim do caminho.",
+    goals: ["Manter o carro no foco: a menos de 190 m, até 570 pés acima dele, nariz até 65° para o lado dele", "Nunca passar 15 s seguidos fora do foco", "Ter o foco nele em pelo menos 60% da perseguição, até a barreira"],
+    tips: ["A Paulista fica no alto: voe acima das torres (elas têm luz vermelha no topo) e desça atrás dele quando ele sair para a avenida.", "Ele vira nas esquinas sem avisar: fique um pouco atrás, não em cima.", "Na marginal, baixe o nariz cedo: a 47 nós ele abre distância rápido."],
+    focus: () => { const t = SITES.masp; return { x: t.x, y: t.y + 40, z: t.z, r: 380, h: 160 }; },
+    setup(M) {
+      const N = roadGraph().nodes, pa = geoToWorld(-23.5614, -46.6559), a = roadNearest(pa[0], pa[1], n => n.cls === "avenida"), R = roadDist(a); let end = -1, bd = 1e9, far = a;
+      for (let i = 0; i < N.length; i++) { if (R.D[i] > 9e8) continue; if (R.D[i] > R.D[far]) far = i; if (N[i].cls === "marginal") { const d = Math.abs(R.D[i] - 4300); if (d < bd) { bd = d; end = i; } } }
+      if (end < 0 || bd > 1500) end = far;
+      M.path = roadPath(R, end); M.len = R.D[end]; M.cum = [0]; for (let i = 1; i < M.path.length; i++) M.cum.push(M.cum[i - 1] + Math.hypot(M.path[i].x - M.path[i - 1].x, M.path[i].z - M.path[i - 1].z));
+      M.total = M.cum[M.cum.length - 1]; M.s = 0; M.k = 0; M.v = 0;
+      const fug = carMesh(0xc9ced4, false), p1 = carMesh(0xe9ecee, true), p2 = carMesh(0xe9ecee, true); scene.add(fug); scene.add(p1); scene.add(p2); M.props = [fug, p1, p2]; M.fug = fug; M.pol = [p1, p2];
+      const e = M.path[M.path.length - 1], e0 = M.path[M.path.length - 3] || e, ey = Math.atan2(e.z - e0.z, e.x - e0.x);
+      carPut(p1, e.x + Math.cos(ey) * 6 - Math.sin(ey) * 3, e.y + 0.05, e.z + Math.sin(ey) * 6 + Math.cos(ey) * 3, ey + 1.2); carPut(p2, e.x + Math.cos(ey) * 6 + Math.sin(ey) * 3, e.y + 0.05, e.z + Math.sin(ey) * 6 - Math.cos(ey) * 3, ey - 1.2); p1.visible = p2.visible = false;
+      M.car = { x: M.path[0].x, z: M.path[0].z, y: M.path[0].y, yaw: 0 }; this.place(M, 0);
+      M.cont = 0; M.lost = 0; M.lostTot = 0; M.first = false; M.go = false; M.inL = false; M.d = 999; M.half = false;
+      toast("Central: assalto em andamento na Avenida Paulista. Carro prata na porta do banco.", "warn", 7); sfx.beep(880, 0.12, 0.2);
+    },
+    place(M, dt) {                                           // anda pela rota: acelera até a velocidade da via e freia nas mudanças de via
+      const P = M.path, C = M.cum; let k = M.k; while (k < P.length - 2 && C[k + 1] < M.s) k++; M.k = k;
+      const a = P[k], b = P[k + 1], L = C[k + 1] - C[k] || 1, t = clamp((M.s - C[k]) / L, 0, 1), turn = b.ri !== a.ri || (P[k + 2] && P[k + 2].ri !== b.ri), want = M.go ? (turn ? 8 : b.v) : 0;
+      M.v += clamp(want - M.v, -9 * dt, 3.2 * dt); M.s = Math.min(M.total, M.s + M.v * dt);
+      const c = M.car; c.x = a.x + (b.x - a.x) * t; c.z = a.z + (b.z - a.z) * t; c.y = a.y + (b.y - a.y) * t; const yw = Math.atan2(b.z - a.z, b.x - a.x); c.yaw += wrapPi(yw - c.yaw) * clamp(6 * (dt || 1), 0, 1);
+      carPut(M.fug, c.x, c.y + 0.05, c.z, c.yaw);
+    },
+    update(M, dt) {
+      this.place(M, dt); policeBlink(M.pol);
+      const c = M.car, dx = c.x - heli.x, dz = c.z - heli.z, d = Math.hypot(dx, dz), rel = wrapPi(Math.atan2(dz, dx) - heli.yaw); M.d = d;
+      if (!M.go && (M.t > 75 || d < 220)) { M.go = true; toast("Central: o carro prata saiu do banco. Não perca de vista!", "warn", 5); sfx.beep(990, 0.12, 0.2); }
+      const inL = M.go && !heli.onGround && d < 190 && heli.y - c.y < 175 && (Math.abs(rel) < d2r(65) || d < 50);
+      M.inL = inL; HELI.aim = inL ? { x: c.x, y: c.y + 0.7, z: c.z } : null;
+      if (inL) { M.cont += dt; M.lost = 0; M.first = true; } else if (M.first) { M.lost += dt; M.lostTot += dt; }
+      if (M.first && M.lost > 15) { missionEnd(false, "Quinze segundos sem o farol nele: o carro prata sumiu."); return; }
+      if (!M.first && M.go && M.t > 170) { missionEnd(false, "Você não chegou a tempo: ninguém viu para onde o carro foi."); return; }
+      if (!M.half && M.s > M.total * 0.55) { M.half = true; M.pol.forEach(p => { p.visible = true; }); toast("Central: barreira montada no fim da marginal. Segure o farol nele!", "warn", 6); sfx.beep(990, 0.12, 0.2); }
+      if (M.s >= M.total - 14) {
+        const frac = M.cont / Math.max(1, M.cont + M.lostTot);
+        if (M.first && frac >= 0.6) missionEnd(true, "A barreira fechou na hora certa. Carro prata parado, ninguém ferido.");
+        else missionEnd(false, "Sem o helicóptero em cima, a barreira não soube de onde ele vinha. Passou por um desvio.");
+      }
+    },
+    hud(M) {
+      const info = "Carro a " + fmt(M.d) + " m · " + fmt(M.v / KT) + " kt", prog = [Math.round(100 * M.s / M.total), 100];
+      if (!M.go) return { obj: "Ache o carro prata", sub: "Na Avenida Paulista, perto do MASP", info };
+      return M.inL ? { obj: "No foco: fique em cima dele", sub: M.half ? "A barreira está logo à frente" : "As viaturas estão fechando as saídas", prog, info }
+        : { obj: M.first ? "FORA DO FOCO: volte já" : "Chegue perto e aponte o nariz para ele", sub: "Menos de 190 m, até 570 pés acima", prog, timer: M.first ? 15 - M.lost : null, info };
+    },
+    markers(M) { const c = M.car, e = M.path[M.path.length - 1], out = [{ x: c.x, y: c.y, z: c.z, label: "Carro prata", r: 5, tall: 14, color: 0xffc14a, hidden: !M.inL }]; if (M.half) out.push({ x: e.x, y: e.y, z: e.z, label: "Barreira", hidden: true }); return out; },
+    result(M) { return { medal: M.lostTot <= 10 ? 3 : M.lostTot <= 28 ? 2 : 1, rows: [["Tempo no foco", fmtT(M.cont)], ["Tempo fora do foco", fmt(M.lostTot) + " s"], ["Tempo total", fmtT(M.t)], ["Ouro", "até 10 s fora do foco"], ["Prata", "até 28 s"]] }; }
+  },
+  /* 5. polícia: busca --------------------------------------------------- */
+  {
+    id: "busca", name: "Busca na Mooca", tag: "Polícia · à noite", tod: "night", wind: { kt: 5, from: 200 }, startAt: "marte",
+    blurb: "Um carro roubado foi largado em alguma esquina da Mooca. Cinco carros parados batem com a descrição. Só o farol diz qual é.",
+    desc: "A central marcou cinco carros suspeitos num raio de 300 m. Ilumine cada um por 3 segundos (a menos de 120 m, até 360 pés acima, nariz para ele) para a viatura conferir a placa pelo rádio. Achou o certo? Não tire o farol dele por 12 segundos, até as viaturas chegarem.",
+    goals: ["Iluminar um carro por 3 s para conferir a placa", "Achar o carro roubado entre os cinco", "Manter o farol nele por 12 s até o cerco"],
+    tips: ["Voe devagar e baixo sobre o bairro: a 300 pés o farol alcança, a 600 não.", "Os carros estão em esquinas: siga as ruas, não os telhados.", "Conferido e não era? O marcador some. Vá para o próximo mais perto."],
+    focus: () => { const c = geoToWorld(-23.556, -46.600); return { x: c[0], y: terrainRaw(c[0], c[1]) + 30, z: c[1], r: 340, h: 130 }; },
+    setup(M) {
+      const c = geoToWorld(-23.556, -46.600), used = [], COLS = [0x2a3a52, 0x3a3d44, 0x40444c, 0x2f3540, 0x353a48]; M.cands = []; M.props = [];
+      for (const [ox, oz] of [[0, 0], [200, 110], [-210, -100], [110, -290], [-290, 200], [300, -200], [-100, 320]]) { if (M.cands.length >= 5) break; const s = streetSpot(c[0] + ox, c[1] + oz, used); if (!s) continue; used.push(s); const m = carMesh(COLS[M.cands.length], false); carPut(m, s.x + 5, s.y + 0.05, s.z + 5, M.cands.length * 1.3); scene.add(m); M.props.push(m); M.cands.push({ x: s.x + 5, z: s.z + 5, y: s.y, t: 0, seen: false, suspect: false }); }
+      M.cands[(Math.random() * M.cands.length) | 0].suspect = true;
+      M.pol = [carMesh(0xe9ecee, true), carMesh(0xe9ecee, true)]; M.pol.forEach(p => { p.visible = false; scene.add(p); M.props.push(p); });
+      M.found = false; M.keep = 0; M.cur = null; M.checked = 0;
+      toast("Central: carro roubado largado na Mooca. Cinco suspeitos marcados.", "warn", 7); sfx.beep(880, 0.12, 0.2);
+    },
+    lit(c) { const dx = c.x - heli.x, dz = c.z - heli.z, d = Math.hypot(dx, dz); return !heli.onGround && d < 120 && heli.y - c.y < 110 && heli.y - c.y > 8 && (Math.abs(wrapPi(Math.atan2(dz, dx) - heli.yaw)) < d2r(50) || d < 35); },
+    update(M, dt) {
+      if (M.t > 480) { missionEnd(false, "Oito minutos de busca: o ladrão voltou, pegou o carro e sumiu."); return; }
+      policeBlink(M.pol);
+      if (!M.found) {
+        let cur = null, bd = 1e9; for (const c of M.cands) if (!c.seen && this.lit(c)) { const d = Math.hypot(c.x - heli.x, c.z - heli.z); if (d < bd) { bd = d; cur = c; } }
+        M.cur = cur; HELI.aim = cur ? { x: cur.x, y: cur.y + 0.7, z: cur.z } : null;
+        for (const c of M.cands) if (c !== cur) c.t = Math.max(0, c.t - dt);
+        if (cur && hold(cur, "t", true, dt, 3, "")) {
+          cur.seen = true; M.checked++; M.holdFrac = 0;
+          if (cur.suspect) { M.found = true; M.tFound = M.t; M.sus = cur; sfx.chime(); toast("Viatura: a placa confere. É ESTE! Segure o farol nele.", "ok", 5); }
+          else { sfx.beep(520, 0.1, 0.2); toast("Viatura: placa conferida, não é este.", "warn", 3); }
+        } else if (cur) { M.holdFrac = clamp(cur.t / 3, 0, 1); M.holdLabel = "CONFERINDO A PLACA"; } else M.holdFrac = 0;
+      } else {
+        const c = M.sus, on = this.lit(c); HELI.aim = on ? { x: c.x, y: c.y + 0.7, z: c.z } : null;
+        if (hold(M, "keep", on, dt, 12, "CERCO")) { M.pol.forEach((p, k) => { p.visible = true; carPut(p, c.x + (k ? 7 : -7), c.y + 0.05, c.z + (k ? -3 : 4), k ? 2.6 : 0.5); }); missionEnd(true, "Viaturas no local. Carro recuperado em " + fmtT(M.t) + "."); }
+      }
+    },
+    hud(M) {
+      if (M.found) return { obj: "É este: segure o farol", sub: "As viaturas estão chegando", prog: [Math.floor(M.keep || 0), 12], timer: M.t };
+      return { obj: M.cur ? "Conferindo a placa…" : "Ilumine um carro suspeito", sub: "A menos de 120 m, até 360 pés acima, nariz para ele", prog: [M.checked, M.cands.length], timer: M.t };
+    },
+    markers(M) { return M.found ? [{ x: M.sus.x, y: M.sus.y, z: M.sus.z, label: "Carro roubado", r: 6, tall: 30, color: 0xff5a48 }] : M.cands.filter(c => !c.seen).map(c => ({ x: c.x, y: c.y, z: c.z, label: "Suspeito", r: 6, tall: 40, color: 0xffc14a })); },
+    result(M) { return { medal: M.t <= 170 ? 3 : M.t <= 270 ? 2 : 1, rows: [["Carros conferidos", M.checked + " de " + M.cands.length], ["Tempo até achar", M.tFound ? fmtT(M.tFound) : "—"], ["Tempo total", fmtT(M.t)], ["Ouro", "2:50"], ["Prata", "4:30"]] }; }
+  },
+  /* 6. polícia: equipe no telhado --------------------------------------- */
+  {
+    id: "equipe", name: "Equipe no telhado", tag: "Polícia · apoio tático", tod: "dawn", wind: { kt: 6, from: 140 }, startAt: "marte",
+    blurb: "Quatro policiais a bordo e um prédio na Barra Funda. Deixe a equipe na laje, dê cobertura do alto e recolha todo mundo na esquina.",
+    desc: "A equipe embarca no Campo de Marte. Pouse na laje do prédio marcado, na Barra Funda, e espere o desembarque. Depois suba e fique de olho de cima (a até 260 m do prédio, entre 200 e 700 pés acima da laje) por 40 segundos. Quando a ocorrência acabar, a equipe desce com o detido e espera na esquina marcada: pouse, embarque e volte ao Marte.",
+    goals: ["Pousar na laje e esperar o desembarque (3 s)", "Dar cobertura do alto por 40 s", "Recolher a equipe na esquina e pousar no heliponto do Campo de Marte"],
+    tips: ["Com quatro a bordo o R22 do jogo está no limite: decole devagar e não puxe coletivo de uma vez.", "Laje não tem efeito solo em volta: chegue alto e desça na vertical nos últimos metros.", "Na esquina há prédio dos quatro lados e árvore na calçada: desça reto."],
+    focus: () => { const c = geoToWorld(-23.5260, -46.6700); return { x: c[0], y: terrainRaw(c[0], c[1]) + 40, z: c[1], r: 340, h: 140 }; },
+    setup(M) {
+      const c = geoToWorld(-23.5260, -46.6700), rf = rooftopFlat(c[0], c[1]); M.roof = rf; M.pick = streetSpot(rf.x, rf.z) || { x: rf.x + 96, z: rf.z, y: terrainRaw(rf.x + 96, rf.z) };
+      M.ph = 0; M.cov = 0; M.worst = 0; heli.baseK = 1.16; heli.massK = 1.16; peopleSet([]);
+      toast("Equipe a bordo. O prédio fica a oeste do Marte, na Barra Funda.", "ok", 7);
+    },
+    touch(M, td) { M.worst = Math.max(M.worst, td.vsi); },
+    team(M, s, n) { const out = []; for (let k = 0; k < n; k++) out.push({ x: s.x + 5 + (k % 2) * 1.4, z: s.z + 4 + (k >> 1) * 1.5, y: s.y, col: k === 4 ? 0xe8a23a : 0x2a2f3a, face: 0 }); return out; },
+    update(M, dt) {
+      const r = M.roof, k = M.pick, mt = SITES.marte;
+      if (M.t > 660) { missionEnd(false, "Onze minutos: a operação foi cancelada pelo comando."); return; }
+      if (M.ph === 0) { if (hold(M, "ds", landedAt(r.x, r.z, r.pad + 1, r.y), dt, 3, "DESEMBARQUE")) { M.ph = 1; M.ds = 0; heli.baseK = 1; heli.massK = 1; peopleSet(this.team(M, r, 4)); sfx.chime(); toast("Equipe na laje. Suba e dê cobertura do alto.", "ok", 5); } }
+      else if (M.ph === 1) {
+        const d = Math.hypot(heli.x - r.x, heli.z - r.z), up = heli.y - r.y, ok = !heli.onGround && d > 40 && d < 260 && up > 60 && up < 215;
+        if (hold(M, "cov", ok, dt, 40, "COBERTURA")) { M.ph = 2; peopleSet(this.team(M, k, 5)); sfx.beep(880, 0.12, 0.2); toast("Equipe: ocorrência controlada, um detido. Extração na esquina marcada.", "warn", 6); }
+      }
+      else if (M.ph === 2) { if (hold(M, "bd", landedAt(k.x, k.z, 10, k.y), dt, 4, "EMBARQUE")) { M.ph = 3; M.bd = 0; heli.baseK = 1.2; heli.massK = 1.2; peopleSet([]); sfx.chime(); toast("Todos a bordo. De volta ao Campo de Marte.", "ok", 5); } }
+      else if (hold(M, "end", landedAt(mt.x, mt.z, mt.pad + 2, mt.y), dt, 1.5, "POUSO")) missionEnd(true, "Equipe e detido entregues no Campo de Marte.");
+    },
+    hud(M) {
+      return [{ obj: "Leve a equipe à laje", sub: "Prédio marcado, na Barra Funda", prog: [0, 4], timer: M.t }, { obj: "Cobertura do alto", sub: "A até 260 m do prédio, 200 a 700 pés acima da laje", prog: [Math.floor(M.cov || 0), 40], timer: M.t },
+      { obj: "Recolha a equipe na esquina", sub: "Pouse no cruzamento marcado", prog: [2, 4], timer: M.t }, { obj: "Volte ao Campo de Marte", sub: "Heliponto da polícia", prog: [3, 4], timer: M.t }][M.ph];
+    },
+    markers(M) { const r = M.roof, k = M.pick, mt = SITES.marte; return [[{ x: r.x, y: r.y, z: r.z, label: "Laje", r: r.pad }], [{ x: r.x, y: r.y, z: r.z, label: "Equipe", r: 8, tall: 60, color: 0xffc14a, hidden: true }], [{ x: k.x, y: k.y, z: k.z, label: "Extração", r: 10, color: 0xffc14a }], [{ x: mt.x, y: mt.y, z: mt.z, label: "Campo de Marte", r: mt.pad }]][M.ph]; },
+    result(M) { return { medal: M.t <= 360 && M.worst <= 250 ? 3 : M.t <= 480 ? 2 : 1, rows: [["Tempo total", fmtT(M.t)], ["Pouso mais duro", fmt(M.worst) + " pés/min"], ["Ouro", "6:00 e pousos até 250 pés/min"], ["Prata", "8:00"]] }; }
+  },
+  /* 7. pane na marginal ------------------------------------------------- */
+  {
+    id: "pane", name: "Pane na marginal", tag: "Pane de verdade", tod: "noon", wind: { kt: 5, from: 100 }, startAt: "marte", noPane: true,
+    blurb: "Voo com passageiro pela Marginal Tietê, a 900 pés. O motor para em algum ponto. Marginal, Campo de Marte, parque, barranco do rio: escolha rápido.",
+    desc: "Você entra já voando, seguindo a Marginal Tietê a 900 pés e 70 nós, com um passageiro. A pane vem entre 10 e 19 segundos. Com o peso extra o helicóptero afunda mais e o rotor acelera mais: segure a rotação com o coletivo. Procure uma área aberta e pouse.",
+    goals: ["Pousar sem quebrar e sem encostar em prédio", "Ouro: numa área aberta (pista da marginal, aeroporto, parque, barranco, estádio, heliponto), até 300 pés/min · Prata: qualquer pouso até 400 pés/min"],
+    tips: ["De 900 pés você alcança uns 800 metros. Decidiu, não mude: trocar de alvo no meio do planeio é o erro que mata.", "Coletivo embaixo na hora, 65 nós, flare perto de 85 pés.", "A pista da marginal é larga e reta, mas tem ponte: escolha um trecho entre duas."],
+    focus: () => { const q = roadSpot(/^Marginal Tietê/, 0.5); return { x: q.x, y: q.y + 60, z: q.z, r: 620, h: 260 }; },
+    setup(M) {
+      const q = roadSpot(/^Marginal Tietê/, 0.3), yaw = Math.atan2(q.uz, q.ux);
+      airStart({ x: q.x, z: q.z, y: q.y + CG_GROUND + 900 * FT, yaw, vx: q.ux * 70 * KT, vz: q.uz * 70 * KT, col: 0.42, baseK: LOADED });
+      Object.assign(M, { cut: false, dead: false, cutT: 0, lastTd: null, tf: 10 + Math.random() * 9 });
+      toast("Siga a marginal a 900 pés e 70 nós.", "ok", 6);
+    },
+    touch(M, td) { M.lastTd = td; },
+    update(M, dt, st) {
+      if (!M.cut) { if (M.t >= M.tf) { autoCut(M, "O MOTOR PAROU — pane de verdade!"); M.engMsg = "PANE — COLETIVO EMBAIXO, ESCOLHA ONDE POUSAR"; } return; }
+      autoTrack(M, dt, st, false);
+      if (heli.onGround && Math.hypot(heli.vx, heli.vz) < 0.5 && M.lastTd) { M.zone = whereLanded(M.lastTd); M.where = M.zone.txt; M.g = gradeGlide(M, M.lastTd, null); missionEnd(true, "Pouso " + M.where + ", sem motor. O passageiro vai precisar de um café."); }
+    },
+    hud(M) { return M.cut ? { obj: "PANE: ache uma área aberta", sub: "Marginal, aeroporto, parque, barranco do rio", timer: M.cutT, info: "Rotor " + fmt(heli.rpm) + "% · " + fmt(stateVals().agl) + " pés" } : { obj: "Siga a Marginal Tietê", sub: "900 pés e 70 nós" }; },
+    markers() { return []; },
+    result(M) { const g = M.g || { vsi: 999 }; return { medal: M.zone && M.zone.open && g.vsi <= 300 ? 3 : g.vsi <= 400 ? 2 : 1, rows: paneRows(M).concat([["Dica", g.hint || "—"], ["Ouro", "área aberta, até 300 pés/min"], ["Prata", "até 400 pés/min"]]) }; }
+  }
+];
+MISSIONS.unshift(...SP_MISSIONS);
+
+/* =========================================================================
    PAINEL DE VOO (HUD) — desenhado em canvas 2D por cima do 3D.
    Bússola com o rumo do objetivo, velocidade, altura por radar, RPM do rotor, pressão de
    admissão (MAP), fio de lã (derrapagem), minimapa e os avisos.
@@ -3277,7 +3674,7 @@ function drawHud(dt, st) {
   if (!hc) return;
   hc.setTransform(hudDpr, 0, 0, hudDpr, 0, 0); hc.clearRect(0, 0, HW, HH);
   if (gameState !== "flying" && gameState !== "ended" && gameState !== "replay") return;
-  const h = heli, info = mission && mission.hud ? mission.hud(M) : {}, marks = M.marks || [], small = HH < 420, S = small ? 0.86 : 1, sim = !!save.opt.sim;
+  const h = heli, info = hudInfo(M), marks = M.marks || [], small = HH < 420, S = small ? 0.86 : 1, sim = !!save.opt.sim;
   hudEdgeWarn = !inMap(h.x, h.z);
   if (hudFpsText) txt(hudFpsText, 14, small ? 86 : 100, 11, COL.dim, "left");
   const cx = HW / 2;
@@ -3715,6 +4112,7 @@ function refreshOpts() {
   const sOn = save.opt.shd !== 0, rOn = save.opt.rep !== 0;
   $("oShd").textContent = $("paShd").textContent = sOn ? "Sombras: ligadas" : "Sombras: desligadas"; $("oShd").classList.toggle("on", sOn); $("paShd").classList.toggle("on", sOn);
   $("oFps").textContent = save.opt.fps ? "FPS: ligado" : "FPS: desligado"; $("oFps").classList.toggle("on", !!save.opt.fps);
+  $("oPane").textContent = save.opt.pane ? "Pane surpresa: ligada" : "Pane surpresa: desligada"; $("oPane").classList.toggle("on", !!save.opt.pane);
   $("oRep").textContent = rOn ? "Replay: automático" : "Replay: só no botão"; $("oRep").classList.toggle("on", rOn);
   $("paRep").style.display = repReady() ? "" : "none";
   $("oSim").textContent = $("paSim").textContent = save.opt.sim ? "Painel: simulador" : "Painel: simples"; $("oSim").classList.toggle("on", !!save.opt.sim); $("paSim").classList.toggle("on", !!save.opt.sim);
@@ -3750,7 +4148,7 @@ function startMission() {
   const s = SITES[D.startAt || "marte"];
   heli = newHeli({ x: s.x, z: s.z, y: s.y + CG_GROUND, ter: s.y, yaw: s.yaw || 0 }); heli.baseK = 1;
   M = { t: 0, marks: [], holdFrac: 0 };
-  D.setup(M);
+  D.setup(M); paneArm(M, D);
   CAM.az = 0; CAM.el = 0.26; CAM.yaw = heli.yaw; CAM.focus = null; camMode = camMode === 1 ? 1 : 0;
   gameState = "flying"; document.body.classList.add("fly"); show(null); syncPads(); sfx.ensure();
   if (tiltEnabled) calibrateTilt();
@@ -3775,7 +4173,7 @@ function crash(reason) {
 function onTouchdown(td) {
   if (!M || heli.done) return;
   M.landings = (M.landings || 0) + 1;
-  if (mission.touch) mission.touch(M, td);
+  if (M.surprise) M.lastTd = td; else if (mission.touch) mission.touch(M, td);
   setTimeout(() => { if (heli && heli.onGround && !heli.crashed && gameState === "flying") checkStamps(); }, 900);
 }
 function doAction() { if (gameState === "flying" && !paused && curAction && curAction.fire) { curAction.fire(); } }
@@ -3788,8 +4186,8 @@ function togglePause(force) {
 function showDebrief() {
   if (!endInfo || !heli || !heli.done || gameState !== "flying") return;
   gameState = "ended"; document.body.classList.remove("fly"); $("bAct").style.display = "none";
-  const D = mission, res = D.result(M), medal = endInfo.ok ? res.medal : 0, NAMES = ["", "Bronze", "Prata", "Ouro"], COLS = ["#5a4a40", "#c98a52", "#d9dde2", "#ffc14a"];
-  if (endInfo.ok && !D.id.startsWith("livre")) { save.medals[D.id] = Math.max(save.medals[D.id] || 0, medal); persist(); }
+  const D = mission, res = M.surprise ? paneResult(M) : D.result(M), medal = endInfo.ok ? res.medal : 0, NAMES = ["", "Bronze", "Prata", "Ouro"], COLS = ["#5a4a40", "#c98a52", "#d9dde2", "#ffc14a"];
+  if (endInfo.ok && !M.surprise && !D.id.startsWith("livre")) { save.medals[D.id] = Math.max(save.medals[D.id] || 0, medal); persist(); }
   $("dbK").textContent = "Trabalho " + (curIdx + 1); $("dbName").textContent = D.name;
   $("dbDot").style.background = COLS[medal]; $("dbDot").textContent = endInfo.ok ? (medal ? "★" : "✓") : "✕";
   $("dbMedal").textContent = endInfo.ok ? (medal ? "Medalha de " + NAMES[medal] : "Voo encerrado") : (heli.crashed ? "Acidente" : "Não deu desta vez");
@@ -3839,11 +4237,11 @@ function frame(dt) {
     while (physAcc >= hs && guard++ < 24) { if (!heli.crashed) physStep(hs); physAcc -= hs; }
     st = stateVals(); repRecord(dt);
     if (!heli.done) {
-      M.t += dt; mission.update(M, dt, st);
+      M.t += dt; if (M.surprise) paneUpdate(M, dt, st); else { mission.update(M, dt, st); if (!heli.done) paneMaybe(M, dt, st); }
       if (!inMap(heli.x, heli.z, MAPSPEC.edgeEnd)) missionEnd(false, "Você saiu da área do jogo.");
     }
-    if (!heli.done) M.marks = mission.markers ? mission.markers(M) : [];
-    const a = !heli.done && mission.action ? mission.action(M) : null; if ((a && a.label) !== (curAction && curAction.label)) { $("bAct").style.display = a ? "flex" : "none"; if (a) $("bAct").textContent = a.label; } curAction = a;
+    if (!heli.done) M.marks = !M.surprise && mission.markers ? mission.markers(M) : [];
+    const a = !heli.done && !M.surprise && mission.action ? mission.action(M) : null; if ((a && a.label) !== (curAction && curAction.label)) { $("bAct").style.display = a ? "flex" : "none"; if (a) $("bAct").textContent = a.label; } curAction = a;
     shake = Math.max(0, shake - dt * 8);
   } else if (heli && (gameState === "flying" || gameState === "ended")) st = stateVals();
   if (!paused) { systemsUpdate(dt); updateProps(dt); driftClouds(dt); updateParticles(dt); }
@@ -3890,6 +4288,7 @@ function boot() {
       const gfx = () => { cycleQuality(); refreshOpts(); }; $("oGfx").onclick = gfx; $("paGfx").onclick = gfx;
       const shd = () => { toggleShadows(); refreshOpts(); }; $("oShd").onclick = shd; $("paShd").onclick = shd;
       $("oFps").onclick = () => { save.opt.fps = save.opt.fps ? 0 : 1; persist(); refreshOpts(); };
+      $("oPane").onclick = () => { save.opt.pane = save.opt.pane ? 0 : 1; persist(); refreshOpts(); toast(save.opt.pane ? "Pane surpresa ligada: um voo em cada três perde o motor" : "Pane surpresa desligada", "ok", 4); };
   $("oRep").onclick = () => { save.opt.rep = save.opt.rep === 0 ? 1 : 0; persist(); refreshOpts(); };
       $("paRep").onclick = () => repOpen("pause"); $("dbRep").onclick = () => repOpen("debrief"); repBind();
       const sim = () => { save.opt.sim = !save.opt.sim; persist(); refreshOpts(); }; $("oSim").onclick = sim; $("paSim").onclick = sim;
