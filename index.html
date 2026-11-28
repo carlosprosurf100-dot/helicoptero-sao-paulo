@@ -686,7 +686,7 @@ function isClear(x, z) {
 
 const PAL = {
   bed: lin(0x4a5a52), sand: lin(0xb7a98a), mud: lin(0x9c8a62),
-  asphalt: lin(0x8d8a82), concrete: lin(0xa8a49a), roof: lin(0xa08878), urbanGreen: lin(0x7f8f5a),
+  asphalt: lin(0x6f7074), concrete: lin(0x8f8f8c), roof: lin(0x8a7f78), urbanGreen: lin(0x6f7f58),
   lawn: lin(0x86a552), park: lin(0x6f9a46), forest: lin(0x3f6b35), forestDark: lin(0x34552c),
   grass: lin(0x9aaa58), runway: lin(0x5a5c5e), haze: lin(0x9aa39a), rock: lin(0x8a7a6a)
 };
@@ -779,17 +779,21 @@ function buildWorld(cell, treeFrac) {
   for (const g of GEODATA.green) fillPoly(g.poly, k => { if (cls[k] !== CLS.APRON) cls[k] = g.kind === "forest" ? CLS.FOREST : CLS.PARK; });
   for (const a of GEODATA.aerodromes) fillPoly(a.poly, k => { if (cls[k] !== CLS.APRON) cls[k] = CLS.AERO; });
   // água: rios (faixa em volta do eixo) e represas (polígono); margens suavizadas pela distância à água
-  const riverM = new Uint8Array(NN), lakeM = new Uint8Array(NN);
-  for (const r of GEODATA.rivers) for (let i = 1; i < r.pts.length; i++) forSegCells(r.pts[i - 1][0], r.pts[i - 1][1], r.pts[i][0], r.pts[i][1], Math.max(r.w / 2, cell * 0.71), k => { riverM[k] = 1; });   // rio mais fino que a célula ainda marca a célula
+  const riverM = new Uint8Array(NN), lakeM = new Uint8Array(NN), riverD = new Float32Array(NN).fill(1e4), riverW = new Float32Array(NN);
+  for (const r of GEODATA.rivers) for (let i = 1; i < r.pts.length; i++) forSegCells(r.pts[i - 1][0], r.pts[i - 1][1], r.pts[i][0], r.pts[i][1], r.w / 2 + 2.5 * cell, (k, d) => { if (d < riverD[k]) { riverD[k] = d; riverW[k] = Math.max(r.w / 2, cell * 0.71); } });
+  for (let k = 0; k < NN; k++) if (riverD[k] < riverW[k]) riverM[k] = 1;   // rio mais fino que a célula ainda marca a célula
   for (const l of GEODATA.lakes) fillPoly(l.poly, k => { lakeM[k] = 1; });
   const dR = distanceField(riverM), dL = distanceField(lakeM);
   for (let k = 0; k < NN; k++) {
-    if (riverM[k]) hgt[k] = -RIVER_DEPTH; else if (lakeM[k]) hgt[k] = -LAKE_DEPTH;
+    if (lakeM[k]) hgt[k] = -LAKE_DEPTH;
     else {
       // margem em "cone": perto da água o chão não passa de LAND_MIN + distância × tangente (o relevo de satélite é grosseiro e põe morro dentro do vale)
       let h = hgt[k];
-      if (dR[k] < 600) h = Math.min(h, LAND_MIN + dR[k] * BANK_TAN_R + smooth(420, 600, dR[k]) * 1500);   // o limite se desfaz aos poucos: sem anel de paredão onde ele acaba
-      if (dL[k] < 900) h = Math.min(h, LAND_MIN + dL[k] * BANK_TAN_L + smooth(650, 900, dL[k]) * 1500);
+      // rampa contínua na beira do rio: cruza o nível da água na largura nominal, para a linha d'água acompanhar o rio e não a grade
+      if (riverD[k] < riverW[k] + 0.8 * cell) h = Math.min(h, lerp(-RIVER_DEPTH, LAND_MIN + 0.4, smooth(riverW[k] - 0.8 * cell, riverW[k] + 0.8 * cell, riverD[k])));
+      else if (dL[k] < 1.2 * cell && dL[k] > 0) h = Math.min(h, lerp(-LAKE_DEPTH, LAND_MIN + 0.4, smooth(0, 1.2 * cell, dL[k])));
+      if (dR[k] < 600) h = Math.min(h, LAND_MIN + Math.max(0, dR[k] - 0.8 * cell) * BANK_TAN_R + smooth(420, 600, dR[k]) * 1500);   // o cone começa onde a rampa d'água termina   // o limite se desfaz aos poucos: sem anel de paredão onde ele acaba
+      if (dL[k] < 900) h = Math.min(h, LAND_MIN + Math.max(0, dL[k] - 1.2 * cell) * BANK_TAN_L + smooth(650, 900, dL[k]) * 1500);
       hgt[k] = h;
     }
     if (riverM[k] || lakeM[k]) cls[k] = CLS.WATER;
@@ -2206,6 +2210,49 @@ function buildRoads() {
   const m = new THREE.Mesh(dg.geo(), MAT.decal); m.renderOrder = 1; m.receiveShadow = true; scene.add(m); CITYSP.roads = m;
 }
 
+// ruas da malha: uma faixa em cada borda sul e leste de cada lote urbano
+function buildStreets() {
+  const dg = new GB(), MB = MAPSPEC.map, col = 0x55575b, half = LOT / 2;   // (B é a caixa de 55_models)
+  const ok = (x, z) => inMap(x, z) && landClass(x, z) === CLS.URBAN && !nogo(x, z);
+  for (let z = MB.z0 + half; z < MB.z1; z += LOT) for (let x = MB.x0 + half; x < MB.x1; x += LOT) {
+    if (!ok(x, z)) continue;
+    for (const [ex, ez, w, d] of [[0, half, LOT + 10, 10], [half, 0, 10, LOT + 10]]) {
+      for (const f of [-0.25, 0.25]) {   // em duas metades, para acompanhar o relevo
+        const cx = x + ex + (w > d ? f * LOT : 0), cz = z + ez + (d > w ? f * LOT : 0); if (!ok(cx, cz)) continue;
+        const y = Math.max(terrainRaw(cx, cz), waterLevel + 0.6) + 0.03; B(dg, cx, y, cz, w > d ? LOT / 2 + 10 : w, 0.25, d > w ? LOT / 2 + 10 : d, col, 0);
+      }
+    }
+  }
+  const m = new THREE.Mesh(dg.geo(), MAT.decal); m.renderOrder = 1; m.receiveShadow = true; scene.add(m); CITYSP.streets = m;
+}
+
+// trânsito nas avenidas e rodovias: carros instanciados que andam pelas linhas de GEODATA.roads
+const CT = { cars: null, list: [], dummy: null, roads: [] };
+function citySetup() {
+  const g = new GB(); g.box(0, 0.25, 0, 4.2, 0.8, 1.8, [1, 1, 1]); g.box(-0.2, 1.05, 0, 2.2, 0.6, 1.6, [0.16, 0.25, 0.33]); GEO.car = g.geo();
+  CT.roads = GEODATA.roads.map(r => { const cum = [0]; for (let i = 1; i < r.pts.length; i++) cum.push(cum[i - 1] + Math.hypot(r.pts[i][0] - r.pts[i - 1][0], r.pts[i][1] - r.pts[i - 1][1])); return { pts: r.pts, cum, L: cum[cum.length - 1] }; });
+  const total = CT.roads.reduce((a, r) => a + r.L, 0), NC = GFX.phone ? 110 : 180, rng = mkRng(77), col = new THREE.Color();
+  const CC = [0xf4f2ec, 0xc23b2b, 0x2f6f9a, 0x4a4c52, 0xb9bec4, 0xe2b53a, 0x3f8a4a, 0x8f959c, 0xdfe3e6, 0x26364f];
+  CT.cars = new THREE.InstancedMesh(GEO.car, MAT.flat, NC); CT.cars.frustumCulled = false; scene.add(CT.cars); CT.dummy = new THREE.Object3D(); CT.list = [];
+  for (let i = 0; i < NC; i++) {
+    let pick = rng() * total, ri = 0; while (ri < CT.roads.length - 1 && pick > CT.roads[ri].L) { pick -= CT.roads[ri].L; ri++; }
+    CT.list.push({ ri, s: rng() * CT.roads[ri].L, dir: rng() < 0.5 ? -1 : 1, v: 9 + rng() * 8, seg: 0 });
+    CT.cars.setColorAt(i, col.setHex(CC[(rng() * CC.length) | 0]));
+  }
+  CT.cars.instanceColor.needsUpdate = true; carsPlace();
+}
+function carsPlace() {
+  const d = CT.dummy;
+  for (let i = 0; i < CT.list.length; i++) {
+    const c = CT.list[i], r = CT.roads[c.ri];
+    let k = c.seg; while (k > 0 && r.cum[k] > c.s) k--; while (k < r.cum.length - 2 && r.cum[k + 1] < c.s) k++; c.seg = k;
+    const a = r.pts[k], b = r.pts[k + 1], L = r.cum[k + 1] - r.cum[k] || 1, t = (c.s - r.cum[k]) / L, ux = (b[0] - a[0]) / L, uz = (b[1] - a[1]) / L;
+    const x = a[0] + (b[0] - a[0]) * t + (-uz) * c.dir * 3.5, z = a[1] + (b[1] - a[1]) * t + ux * c.dir * 3.5, y = Math.max(terrainRaw(x, z), waterLevel + 0.6) + 0.3;
+    d.position.set(x, y, z); d.rotation.set(0, -Math.atan2(uz * c.dir, ux * c.dir), 0); d.updateMatrix(); CT.cars.setMatrixAt(i, d.matrix);
+  }
+  CT.cars.instanceMatrix.needsUpdate = true;
+}
+
 function facadeTextures() {
   const day = canvasTex(256, 256, (c, w) => {
     c.fillStyle = "#f2efe8"; c.fillRect(0, 0, w, w);
@@ -2249,7 +2296,7 @@ function buildCity() {
     W([x1, y0, z1], [x1, y0, z0], [x1, top, z0], [x1, top, z1], 1, 0, ud);     // leste
     W([x0, y0, z0], [x0, y0, z1], [x0, top, z1], [x0, top, z0], -1, 0, ud);    // oeste
     const ru = [[0.01, 0.01], [0.012, 0.01], [0.012, 0.012], [0.01, 0.012]];
-    face(A, [x0, top, z0], [x1, top, z0], [x1, top, z1], [x0, top, z1], 0, 1, 0, ru, roof);
+    face(A, [x0, top, z0], [x0, top, z1], [x1, top, z1], [x1, top, z0], 0, 1, 0, ru, roof);   // sentido anti-horário visto de cima: a face aponta para cima
   }
   const mesh = a => {
     const g = new THREE.BufferGeometry();
@@ -2259,12 +2306,12 @@ function buildCity() {
   };
   CITYSP.chunks = []; for (const a of acc.values()) CITYSP.chunks.push({ mesh: mesh(a), cx: (a.cx + 0.5) * CHUNK, cz: (a.cz + 0.5) * CHUNK });
   CITYSP.skyline = sky.p.length ? mesh(sky) : null;
-  buildRoads();
+  buildRoads(); buildStreets();
   if (GFX.cityRange === undefined) GFX.cityRange = [2200, 3200, 4500][GFX.q];
   CITYSP.buildMs = performance.now() - t0; CITYSP.vt = -1;
 }
-function citySetup() { }
 function cityUpdate(dt) {
+  if (CT.cars) { for (const c of CT.list) { c.s += c.dir * c.v * dt; const L = CT.roads[c.ri].L; if (c.s < 0) { c.s = 0; c.dir = 1; } else if (c.s > L) { c.s = L; c.dir = -1; } } carsPlace(); }
   if (!CITYSP.chunks.length || !camera) return;
   CITYSP.vt = (CITYSP.vt || 0) - dt; if (CITYSP.vt > 0 && dt < 0.5) return; CITYSP.vt = 0.25;
   const cx = camera.position.x, cz = camera.position.z, R = (GFX.cityRange || 2200) + 710;
@@ -2413,14 +2460,14 @@ function medalByTime(t, gold, silver) { return t <= gold ? 3 : t <= silver ? 2 :
 // Voo livre a partir de um ponto de partida. O botão de ação troca a hora do dia; cada lugar novo em que se pousa vira carimbo.
 function livreFrom(siteKey, label, id) {
   return {
-    id, name: "Voo livre · " + label, tag: "Voo livre", tod: "golden", wind: { kt: 5, from: 130 }, startAt: siteKey,
+    id, name: "Voo livre · " + label, tag: "Voo livre", tod: "morning", wind: { kt: 5, from: 130 }, startAt: siteKey,
     blurb: "Decole de " + label + " e vá aonde quiser: marginais, Paulista, estádios, represas. Cada lugar novo em que você pousa vira um carimbo.",
     desc: "São Paulo encolhida quatro vezes no plano, com prédios e corredores em tamanho real. Sem relógio. O botão de ação troca a hora do dia.",
     goals: ["Pousar em lugares novos e carimbar o passaporte", "Ou só voar"],
     tips: ["Os helipontos de cobertura (Faria Lima, Berrini, hospitais) pedem chegada alta e descida na vertical.", "Marte e Congonhas têm pista: pouse no heliponto ao lado do terminal.", "Os corredores de helicóptero e o rádio entram na próxima etapa."],
     focus: () => { const s = SITES[siteKey]; return { x: s.x, y: s.y + 40, z: s.z, r: 500, h: 160 }; },
     setup(M) { M.todI = 0; },
-    action(M) { return { label: "MUDAR HORA", fire() { const K = ["golden", "night", "dawn", "morning", "noon"]; M.todI = (M.todI + 1) % K.length; setTimeOfDay(K[M.todI]); toast(TOD[K[M.todI]].name, "ok", 2); } }; },
+    action(M) { return { label: "MUDAR HORA", fire() { const K = ["morning", "noon", "golden", "night", "dawn"]; M.todI = (M.todI + 1) % K.length; setTimeOfDay(K[M.todI]); toast(TOD[K[M.todI]].name, "ok", 2); } }; },
     update(M, dt, st) { },
     hud(M) { return { obj: "Voo livre", sub: "Pouse em lugares novos para carimbar", prog: [Object.keys(save.stamps).length, STAMP_KEYS.length] }; },
     markers(M) { return STAMP_KEYS.filter(k => SITES[k] && !save.stamps[k]).map(k => SITES[k]).sort((a, b) => Math.hypot(a.x - heli.x, a.z - heli.z) - Math.hypot(b.x - heli.x, b.z - heli.z)).slice(0, 3).map(s => ({ x: s.x, y: s.y, z: s.z, label: s.name, hidden: true })); },
