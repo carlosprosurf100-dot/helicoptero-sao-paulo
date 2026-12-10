@@ -192,7 +192,7 @@ table.res{width:100%;border-collapse:collapse;margin:10px 0 2px;font-size:13px;}
    SÃO PAULO — Robinson R22 sobre a cidade (derivado do Terra Vermelha 1.4)
    Núcleo: constantes da física, utilidades, ruído e estado global.
    ========================================================================= */
-const VERSION = "0.8";
+const VERSION = "0.9";
 const SCRIPT_T0 = performance.now();
 // nome do jogo ainda não decidido: tudo que mostra a marca lê daqui
 const BRAND = { t1: "SÃO", t2: "PAULO", sub: "Robinson R22 · São Paulo" };
@@ -752,6 +752,105 @@ function padWizTick(dt, down) {
 }
 
 /* =========================================================================
+   CAMPO DE MARTE (SBMT) — a planta do aeroporto: terreno murado, taxiways, heliponto 11/28.
+   O desenho (chão pintado, muro, luzes) fica em 58_marte.js; aqui só há geometria, usada pelo mundo inteiro.
+
+   Coordenadas [s, o] em metros do jogo, no sistema da PISTA: s corre do extremo leste da pista (0) ao oeste (400);
+   o é a distância do eixo, positiva para o NORTE. A pista fica em o = 0, com 24 m de largura.
+
+   De onde vem cada coisa:
+   - pista, taxiways F, G, J e M, pátios, hangares e vagas de helicóptero: OpenStreetMap, na posição encolhida do mapa;
+   - taxiway A e as ligações B, C, E com a pista: também do OpenStreetMap, mas com a A afastada do eixo (30 m em vez dos 17 do
+     mapa encolhido). A pista e a taxiway têm quase o tamanho real e, na escala do mapa, ficavam coladas, sem a faixa de grama;
+   - heliponto 11/28, de 25 x 25 m em paralelepípedo, na coordenada do AISWEB/ROTAER (o OpenStreetMap o marca a 10 m dali);
+   - terreno: o perímetro real, alargado onde os hangares (aumentados em relação ao mapa) não cabiam, e sem as reentrâncias.
+   ========================================================================= */
+const MARTE = {
+  ground: [[-26, -92], [-28, 32], [-4, 184], [184, 166], [208, 108], [240, 76], [256, 64], [276, 58], [420, 52], [510, 10], [538, -48], [508, -86], [446, -114], [318, -115.5], [300, -120], [288, -132], [270, -176], [118, -136], [14, -122]],
+  verge: 3, ringW: 14,                                     // grama entre o muro e a avenida de contorno; largura da avenida
+  heliSize: 25,
+  taxi: [
+    { ref: "A", pts: [[14, -30], [392, -30]] },
+    { ref: "B", pts: [[14, -30], [14, 0]] },
+    { ref: "C", pts: [[127, -30], [127, 0]] },
+    { name: "Saída do meio da pista", pts: [[253, -30], [253, 0]] },   // existe no mapa real, sem letra
+    { ref: "E", pts: [[392, -30], [392, 0]] },
+    { ref: "G", pts: [[14, 0], [14, 50]] },
+    { ref: "M", pts: [[127, 0], [127, 66]] },
+    { name: "Taxiway do pátio norte", pts: [[14, 50], [127, 48], [164, 51]] },
+    { ref: "J", pts: [[127, -30], [125, -42], [106.5, -80.8]] },
+    { ref: "F", pts: [[27.7, -70.7], [100.7, -78.6], [220.6, -123.5], [246.6, -131.8]] },
+    { name: "Acesso do heliponto", pts: [[239.5, -86], [236.5, -100], [235.5, -128.2]] }
+  ],
+  hold: 21,                                                // faixas de espera: distância do eixo da pista
+  poly: null, aprons: [], rect: null, tex: null, f: null, bb: null
+};
+// sistema da pista: P(s, o) → [x, z]; S(x, z) → [s, o]
+function marteFrame() {
+  if (MARTE.f) return MARTE.f;
+  const rw = GEODATA.runways.find(r => r.icao === "SBMT"), L = Math.hypot(rw.b[0] - rw.a[0], rw.b[1] - rw.a[1]), ux = (rw.b[0] - rw.a[0]) / L, uz = (rw.b[1] - rw.a[1]) / L;
+  return MARTE.f = { L, ux, uz, rot: Math.atan2(uz, ux), P: (s, o) => [rw.a[0] + ux * s - uz * o, rw.a[1] + uz * s + ux * o], S: (x, z) => [(x - rw.a[0]) * ux + (z - rw.a[1]) * uz, -(x - rw.a[0]) * uz + (z - rw.a[1]) * ux] };
+}
+// contorno do terreno, em coordenadas do mundo
+function marteGround() {
+  if (MARTE.poly) return MARTE.poly;
+  const P = marteFrame().P, p = MARTE.poly = marteFillet(MARTE.ground.map(q => P(q[0], q[1])), 20), xs = p.map(q => q[0]), zs = p.map(q => q[1]);
+  MARTE.bb = [Math.min(...xs) - 60, Math.max(...xs) + 60, Math.min(...zs) - 60, Math.max(...zs) + 60];
+  return p;
+}
+// cantos convexos arredondados (raio R): o muro, o gramado e a avenida de contorno fazem curva, sem quina
+function marteFillet(p, R) {
+  let A = 0; for (let i = 0; i < p.length; i++) { const a = p[i], b = p[(i + 1) % p.length]; A += a[0] * b[1] - b[0] * a[1]; }
+  const out = [];
+  for (let i = 0; i < p.length; i++) {
+    const a = p[(i + p.length - 1) % p.length], v = p[i], b = p[(i + 1) % p.length], ax = a[0] - v[0], az = a[1] - v[1], bx = b[0] - v[0], bz = b[1] - v[1], la = Math.hypot(ax, az), lb = Math.hypot(bx, bz);
+    const cr = (v[0] - a[0]) * (b[1] - v[1]) - (v[1] - a[1]) * (b[0] - v[0]), half = Math.acos(clamp((ax * bx + az * bz) / (la * lb), -1, 1)) / 2;
+    if (cr * A <= 0 || half > d2r(75)) { out.push(v); continue; }        // canto reentrante ou quase reto: fica
+    const t = Math.min(R / Math.tan(half), la * 0.4, lb * 0.4), r = t * Math.tan(half), u1 = [ax / la, az / la], u2 = [bx / lb, bz / lb];
+    const bl = Math.hypot(u1[0] + u2[0], u1[1] + u2[1]), c = [v[0] + (u1[0] + u2[0]) / bl * r / Math.sin(half), v[1] + (u1[1] + u2[1]) / bl * r / Math.sin(half)];
+    const a1 = Math.atan2(v[1] + u1[1] * t - c[1], v[0] + u1[0] * t - c[0]); let da = Math.atan2(v[1] + u2[1] * t - c[1], v[0] + u2[0] * t - c[0]) - a1; da = Math.atan2(Math.sin(da), Math.cos(da));
+    const n = Math.max(2, Math.ceil(Math.abs(da) / d2r(12))); for (let k = 0; k <= n; k++) out.push([c[0] + Math.cos(a1 + da * k / n) * r, c[1] + Math.sin(a1 + da * k / n) * r]);
+  }
+  return out;
+}
+// distância até a divisa do terreno: negativa do lado de dentro; 99 para quem está longe
+function marteE(x, z) {
+  const p = marteGround(), b = MARTE.bb; if (x < b[0] || x > b[1] || z < b[2] || z > b[3]) return 99;
+  let d = 1e9, inside = false;
+  for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
+    const a = p[j], c = p[i]; d = Math.min(d, segDist(x, z, a[0], a[1], c[0], c[1]));
+    if ((c[1] > z) !== (a[1] > z) && x < c[0] + (z - c[1]) * (a[0] - c[0]) / (a[1] - c[1])) inside = !inside;
+  }
+  return inside ? -d : d;
+}
+// faixa em que nada da cidade entra: o terreno, a grama de fora do muro e a avenida de contorno
+function marteReserved(x, z) { return marteE(x, z) < MARTE.verge + MARTE.ringW + 2; }
+// linha paralela à divisa, a d metros (para fora se positivo), com os cantos arredondados; devolve a volta fechada (primeiro ponto = último)
+function marteOffset(d) {
+  const p = marteGround(), C = p.concat([p[0]]), step = 7; let A = 0; for (let i = 1; i < C.length; i++) A += C[i - 1][0] * C[i][1] - C[i][0] * C[i - 1][1];
+  const sg = (A > 0 ? 1 : -1) * Math.sign(d), m = Math.abs(d), same = (x, z) => marteE(x, z) * d > 0;
+  const R = polyResample(C, step); if (Math.hypot(R[0][0] - R[R.length - 1][0], R[0][1] - R[R.length - 1][1]) < step * 0.6) R.pop();
+  let q = [];
+  for (let i = 0; i < R.length; i++) {
+    const a = R[(i + R.length - 1) % R.length], b = R[(i + 1) % R.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, x = R[i][0] + (b[1] - a[1]) / L * sg * m, z = R[i][1] - (b[0] - a[0]) / L * sg * m;
+    if (same(x, z) && polyDist(C, x, z) > m - 0.8) q.push([x, z]);             // em canto reentrante o ponto dobraria sobre a própria linha
+  }
+  const near = (x, z) => { let h = null; for (let i = 1; i < C.length; i++) { const k = distSeg(x, z, C[i - 1][0], C[i - 1][1], C[i][0], C[i][1]); if (!h || k.d < h.d) h = k; } return h; };
+  const even = v => { const w = polyResample(v.concat([v[0]]), step); if (Math.hypot(w[0][0] - w[w.length - 1][0], w[0][1] - w[w.length - 1][1]) < step * 0.6) w.pop(); return w; };
+  for (let k = 0; k < 8; k++) {                                                // alisa e empurra de volta quem chegou perto demais da divisa
+    q = even(q); const n = q.length;
+    for (let t = 0; t < 2; t++) q = q.map((v, i) => [0, 1].map(c => (q[(i + n - 1) % n][c] + 2 * v[c] + q[(i + 1) % n][c]) / 4));
+    q = q.map(v => { const h = near(v[0], v[1]); return h.d >= m || h.d < 0.01 ? v : [h.qx + (v[0] - h.qx) * m / h.d, h.qz + (v[1] - h.qz) * m / h.d]; });
+  }
+  // a emenda da volta fica no meio da divisa norte, que é reta: ali o começo e o fim da fita têm a mesma direção
+  const c0 = marteFrame().P(336, 59 + d); let i0 = 0, bd = 1e9; q.forEach((v, i) => { const e = Math.hypot(v[0] - c0[0], v[1] - c0[1]); if (e < bd) { bd = e; i0 = i; } });
+  q = q.slice(i0).concat(q.slice(0, i0)); q.push(q[0].slice()); return q;
+}
+function marteRing() { return { key: "contorno", name: "Avenida de contorno do Campo de Marte", cls: "avenida", w: MARTE.ringW, pts: marteOffset(MARTE.verge + MARTE.ringW / 2), ring: true }; }
+// taxiways em coordenadas do mundo, no formato das vias (o piso delas é pintado no chão do aeroporto, não é fita)
+function marteTaxi() { const P = marteFrame().P; return MARTE.taxi.map(t => ({ key: "taxi", name: t.ref ? "Taxiway " + t.ref : t.name, ref: t.ref || "", cls: "taxi", w: TAXI_W.SBMT, pts: t.pts.map(q => P(q[0], q[1])), icao: "SBMT", painted: true })); }
+
+/* =========================================================================
    MUNDO — São Paulo encolhida 4 vezes no plano, alturas reais. Tudo aqui é conta pura (sem tela):
    a mesma grade de alturas serve para desenhar o terreno e para a física (pouso, colisão).
 
@@ -1024,7 +1123,8 @@ function roadsPrep() {
     if (moved) r.pts = pts;
   }
   // taxiways dos aeroportos (do mapa real): entram como vias para ganhar fita pintada, mas não recebem carros nem ligação de pontas
-  for (const icao in (GEODATA.aero || {})) for (const t of GEODATA.aero[icao].taxi) roads.push({ key: "taxi", name: t.ref ? "Taxiway " + t.ref : "Taxiway", cls: "taxi", w: TAXI_W[icao] || 10, pts: t.pts, icao });
+  roads.push(marteRing());                                         // avenida em volta do muro do Campo de Marte: as ruas da malha chegam nela
+  for (const icao in (GEODATA.aero || {})) { if (icao === "SBMT") { roads.push(...marteTaxi()); continue; } for (const t of GEODATA.aero[icao].taxi) roads.push({ key: "taxi", name: t.ref ? "Taxiway " + t.ref : "Taxiway", cls: "taxi", w: TAXI_W[icao] || 10, pts: t.pts, icao }); }
   GEODATA.roads = roads;
 }
 // Pontes de rua: onde uma rua da malha corta o rio num ângulo razoável, com chão urbano dos dois lados, nasce uma ponte
@@ -1099,6 +1199,7 @@ const AERO_FT = { SBMT: 2371, SBSP: 2631, SBGR: 2461 };           // elevação 
 const AERO_RW_W = { SBMT: 24, SBSP: 26, SBGR: 32 }, TAXI_W = { SBMT: 9, SBSP: 10, SBGR: 12 };
 const AERO_SITE = { SBMT: ["marte", "Campo de Marte", "12/30"], SBSP: ["congonhas", "Congonhas", "17R/35L"], SBGR: ["guarulhos", "Guarulhos", "10L/28R"] };
 function aeroSites() {
+  const adM = GEODATA.aerodromes.find(a => a.icao === "SBMT"); if (adM && !adM.real) { adM.real = adM.poly; adM.poly = marteGround(); }
   for (const icao in AERO_SITE) {
     const [key, name, ref] = AERO_SITE[icao], rw = GEODATA.runways.find(r => r.icao === icao && r.ref === ref), ad = GEODATA.aerodromes.find(a => a.icao === icao);
     if (!rw) continue;
@@ -1150,7 +1251,7 @@ function buildWorld(cell, treeFrac) {
   for (const rw of GEODATA.runways) {
     // o campo fica na elevação real; em volta, uma rampa larga (600 m) até o chão achatado — Congonhas vira um planalto suave, não uma mesa. O canal e o barranco dos rios não entram.
     const h = ftToY(AERO_FT[rw.icao]), r0 = rw.w / 2 + 60, r1 = r0 + (rw.icao === "SBMT" ? 120 : 600);
-    forSegCells(rw.a[0], rw.a[1], rw.b[0], rw.b[1], r1, (k, d) => { if (edgeD[k] < BK + 4 || lakeM[k]) return; hgt[k] = lerp(h, hgt[k], smooth(r0, r1, d)); if (cls[k] !== CLS.APRON && d <= r0) cls[k] = CLS.AERO; });
+    forSegCells(rw.a[0], rw.a[1], rw.b[0], rw.b[1], r1, (k, d) => { if (edgeD[k] < BK + 4 || lakeM[k]) return; hgt[k] = lerp(h, hgt[k], smooth(r0, r1, d)); if (cls[k] !== CLS.APRON && d <= r0 && (rw.icao !== "SBMT" || marteE(-HALF + (k % N) * cell, -HALF + Math.floor(k / N) * cell) < 0)) cls[k] = CLS.AERO; });
   }
   // aplaina os lugares de pouso
   const flat = (x, z, r, hT) => {
@@ -1168,7 +1269,7 @@ function buildWorld(cell, treeFrac) {
   const col = W.col = new Float32Array(NN * 3), rock = W.rock = new Float32Array(NN), urb = W.urb = new Float32Array(NN);   // urb: quanto do chão recebe a textura de quarteirões
   let hmax = 0;
   for (let j = 0, k = 0; j < N; j++) for (let i = 0; i < N; i++, k++) {
-    const x = -HALF + i * cell, z = -HALF + j * cell, h = hgt[k], lc = cls[k];
+    const x = -HALF + i * cell, z = -HALF + j * cell, h = hgt[k], lc0 = cls[k], lc = lc0 === CLS.AERO && marteE(x, z) < 99 ? CLS.URBAN : lc0;
     if (h > hmax) hmax = h;
     const hx = (hgt[j * N + Math.min(i + 1, N - 1)] - hgt[j * N + Math.max(i - 1, 0)]) / (2 * cell);
     const hz = (hgt[Math.min(j + 1, N - 1) * N + i] - hgt[Math.max(j - 1, 0) * N + i]) / (2 * cell);
@@ -1731,15 +1832,16 @@ function buildTerrain() {
   const W = WORLD, N = W.N, c = W.CELL, HALF = W.HALF, CS = 50, NC = (N - 1) / CS;
   shadeArr = new Float32Array(N * N).fill(1);
   burnTex = new THREE.DataTexture(new Uint8Array(4), 1, 1, THREE.RGBAFormat); burnTex.needsUpdate = true;
-  terrainU = { uShadeCol: { value: new THREE.Color(0x7a86b2) }, tBurn: { value: burnTex }, uBurnRect: { value: new THREE.Vector3(0, 0, 0) }, tGround: { value: groundTileTex() }, tEdge: { value: riverEdgeTex() }, uEHalf: { value: WORLD.HALF }, tGlow: { value: groundGlowTex() }, uNight: { value: 0 }, uGOrg: { value: new THREE.Vector3(MAPSPEC.map.x0, MAPSPEC.map.z0, 1 / TILE_M) } };
+  terrainU = { uShadeCol: { value: new THREE.Color(0x7a86b2) }, tBurn: { value: burnTex }, uBurnRect: { value: new THREE.Vector3(0, 0, 0) }, tGround: { value: groundTileTex() }, tEdge: { value: riverEdgeTex() }, uEHalf: { value: WORLD.HALF }, tGlow: { value: groundGlowTex() }, uNight: { value: 0 }, tAero: { value: (() => { const t = new THREE.DataTexture(new Uint8Array(4), 1, 1, THREE.RGBAFormat); t.needsUpdate = true; return t; })() }, uAeroRect: { value: new THREE.Vector4(0, 0, 0, 0) }, uGOrg: { value: new THREE.Vector3(MAPSPEC.map.x0, MAPSPEC.map.z0, 1 / TILE_M) } };
   terrainMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: false });
   terrainMat.onBeforeCompile = sh => {
     Object.assign(sh.uniforms, terrainU);
     sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nattribute float aRock; attribute float aShade; attribute float aUrb; varying vec3 vWPos; varying float vRock; varying float vShade; varying float vUrb;")
       .replace("#include <begin_vertex>", "#include <begin_vertex>\n vWPos = (modelMatrix*vec4(transformed,1.0)).xyz; vRock = aRock; vShade = aShade; vUrb = aUrb;");
-    sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nuniform vec3 uShadeCol; uniform sampler2D tBurn; uniform vec3 uBurnRect; uniform sampler2D tGround; uniform sampler2D tEdge; uniform float uEHalf; uniform sampler2D tGlow; uniform float uNight; uniform vec3 uGOrg; varying vec3 vWPos; varying float vRock; varying float vShade; varying float vUrb;" + GLSL_NOISE)
+    sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nuniform vec3 uShadeCol; uniform sampler2D tBurn; uniform vec3 uBurnRect; uniform sampler2D tGround; uniform sampler2D tEdge; uniform float uEHalf; uniform sampler2D tGlow; uniform float uNight; uniform vec3 uGOrg; uniform sampler2D tAero; uniform vec4 uAeroRect; varying vec3 vWPos; varying float vRock; varying float vShade; varying float vUrb;" + GLSL_NOISE)
       .replace("#include <color_fragment>", `#include <color_fragment>
       if (texture2D(tEdge, (vWPos.xz + uEHalf)/(2.0*uEHalf)).r*127.5 - 32.0 < ${(BANK_W + 1.5).toFixed(1)}) discard;   // faixa do rio: quem aparece ali é a água e a malha do barranco
+      float aeroA = 0.0;
       {
         float yy = vWPos.y*0.05 + sin(vWPos.x*0.004)*0.7 + sin(vWPos.z*0.0037)*0.6;
         float id = floor(yy), bd = fract(yy);
@@ -1750,6 +1852,8 @@ function buildTerrain() {
         diffuseColor.rgb = mix(diffuseColor.rgb, st, vRock);
         vec3 gt = texture2D(tGround, (vWPos.xz - uGOrg.xy)*uGOrg.z).rgb*(0.84 + 0.32*vn(vWPos.xz*0.0045 + 3.7));
         diffuseColor.rgb = mix(diffuseColor.rgb, gt, vUrb*(1.0 - vRock));
+        vec2 auv = (vWPos.xz - uAeroRect.xy)*uAeroRect.zw;   // chão pintado do Campo de Marte (58_marte): cobre a cidade dentro do muro e até a avenida de contorno
+        if (uAeroRect.z > 0.0 && auv.x > 0.0 && auv.x < 1.0 && auv.y > 0.0 && auv.y < 1.0) { vec4 ap = texture2D(tAero, auv); aeroA = ap.a; diffuseColor.rgb = mix(diffuseColor.rgb, ap.rgb*(0.94 + 0.12*vn(vWPos.xz*0.02 + 1.3)), ap.a); }
         diffuseColor.rgb *= 1.0 + grain3(vWPos.xz, max(fwidth(vWPos.x), fwidth(vWPos.z)));
         vec2 buv = (vWPos.xz - uBurnRect.xy)*uBurnRect.z;
         if(uBurnRect.z > 0.0 && buv.x > 0.0 && buv.x < 1.0 && buv.y > 0.0 && buv.y < 1.0){
@@ -1759,7 +1863,7 @@ function buildTerrain() {
         }
         diffuseColor.rgb *= mix(uShadeCol, vec3(1.0), vShade);
       }`)
-      .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\n if (uNight > 0.0) totalEmissiveRadiance += uNight*vUrb*texture2D(tGlow, (vWPos.xz - uGOrg.xy)*uGOrg.z).r*vec3(1.0, 0.60, 0.26);");
+      .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\n if (uNight > 0.0) totalEmissiveRadiance += uNight*vUrb*(1.0 - aeroA)*texture2D(tGlow, (vWPos.xz - uGOrg.xy)*uGOrg.z).r*vec3(1.0, 0.60, 0.26);");
   };
   for (let cj = 0; cj < NC; cj++) for (let ci = 0; ci < NC; ci++) {
     const n1 = CS + 1, pos = new Float32Array(n1 * n1 * 3), col = new Float32Array(n1 * n1 * 3), rk = new Float32Array(n1 * n1), sh = new Float32Array(n1 * n1).fill(1), ub = new Float32Array(n1 * n1), nr = new Float32Array(n1 * n1 * 3), idx = new Uint16Array(CS * CS * 6);
@@ -2373,6 +2477,7 @@ function rehNearest(x, z) {
 
 // plantas (retângulos girados) de tudo que as referências e os aeroportos ocupam no chão: servem para um não nascer em cima do outro e para a auditoria dos testes
 const LANDMARK_FP = [];
+const RWNUM = [];               // números pintados nas cabeceiras: {icao, ref, txt, x, z, mesh} (para o teste conferir rumo e sentido de leitura)
 function fpPts(f, step) {   // pontos de amostra do retângulo: cantos, bordas e miolo, um a cada `step` metros no máximo
   const c = Math.cos(f.rot || 0), s = Math.sin(f.rot || 0), nu = Math.max(1, Math.ceil(2 * f.hw / step)), nv = Math.max(1, Math.ceil(2 * f.hd / step)), out = [];
   for (let i = 0; i <= nu; i++) for (let j = 0; j <= nv; j++) { const u = (i / nu * 2 - 1) * f.hw, v = (j / nv * 2 - 1) * f.hd; out.push([f.x + u * c - v * s, f.z + u * s + v * c]); }
@@ -2402,11 +2507,15 @@ function buildLandmarks() {
     const rwW = AERO_RW_W[rw.icao] || rw.w;
     B(g, mx, y - 0.1, mz, L, 0.25, rwW, ASPH, rot); LANDMARK_FP.push({ key: "pista " + rw.ref, icao: rw.icao, x: mx, z: mz, hw: L / 2, hd: rwW / 2, rot });
     const P = (s, o) => [mx + ux * s + nx * o, mz + uz * s + nz * o];
-    for (let s = -L / 2 + 30; s < L / 2 - 30; s += 30) { const p = P(s, 0); B(dg, p[0], y + 0.16, p[1], 15, 0.05, 0.9, WHITE, rot); }           // eixo
+    for (let s = -L / 2 + 48; s < L / 2 - 46; s += 30) { const p = P(s, 0); B(dg, p[0], y + 0.16, p[1], 15, 0.05, 0.9, WHITE, rot); }           // eixo
     for (const e of [-1, 1]) for (let o = -rwW / 2 + 3; o <= rwW / 2 - 3; o += 3) { const p = P(e * (L / 2 - 14), o); B(dg, p[0], y + 0.16, p[1], 16, 0.05, 1.4, WHITE, rot); }   // cabeceiras
     for (let s = -L / 2; s <= L / 2; s += 45) for (const o of [-rwW / 2 - 1.5, rwW / 2 + 1.5]) { const p = P(s, o); lit(p[0], y, p[1], 0.9, 0.5, 0.9, RWL); }  // luzes de borda
-    const refs = rw.ref.split("/");
-    [[-1, refs[0]], [1, refs[1]]].forEach(([e, txt]) => { const p = P(e * (L / 2 - 30), 0); padMesh(p[0], y + 0.1, p[1], Math.min(14, rwW * 0.55), texNum(txt.replace(/[LR]$/, "")), -rot + (e > 0 ? Math.PI : 0) + Math.PI / 2); });
+    const refs = rw.ref.split("/"), dAng = (a, b) => Math.abs(((a - b) % 360 + 540) % 360 - 180);
+    for (const e of [-1, 1]) {
+      const dx = -e * ux, dz = -e * uz, mag = (r2d(Math.atan2(dx, -dz)) + 21.5 + 360) % 360, txt = refs.slice().sort((p, q) => dAng(parseInt(p, 10) * 10, mag) - dAng(parseInt(q, 10) * 10, mag))[0];
+      const p = P(e * (L / 2 - 30), 0), mesh = padMesh(p[0], y + 0.1, p[1], Math.min(14, rwW * 0.55), texNum(txt.replace(/[LR]$/, "")), Math.atan2(-dx, -dz));
+      RWNUM.push({ icao: rw.icao, ref: rw.ref, txt, x: p[0], z: p[1], mesh });
+    }
   }
   // Pátios, hangares, terminais, prédios e helipontos vêm do mapa real (GEODATA.aero), na posição encolhida do mapa. O tamanho de cada
   // construção é aumentado em relação à escala do mapa (um hangar de 60 m viraria 15 m) e ela só entra se não cair em pista, em taxiway
@@ -2421,7 +2530,7 @@ function buildLandmarks() {
     const taxi = GEODATA.roads.filter(r => r.cls === "taxi" && r.icao === icao && (r.name !== "Taxiway" || polyLen(r.pts) >= 60)), streets = GEODATA.roads.filter(r => r.cls !== "taxi" && r.cls !== "ponte");   // as taxiways principais (os tocos sem nome levam às portas dos hangares)
     const rwD = (x, z) => { let d = 1e9; for (const r of rws) d = Math.min(d, segDist(x, z, r.a[0], r.a[1], r.b[0], r.b[1])); return d; };
     const free = (f, m, noStreet) => {                           // livre de pista, de taxiway, de avenida, de faixa de rio e do que já foi posto
-      for (const q of fpPts(f, 9)) { if (rwD(q[0], q[1]) < RWH + 9 || riverE(q[0], q[1]) < BANK_W + RIVER_CFG.big.rw + 6) return false; for (const t of taxi) if (polyDist(t.pts, q[0], q[1]) < TW / 2 + 2) return false; if (!noStreet) for (const r of streets) if (polyDist(r.pts, q[0], q[1]) < r.w / 2 + 3) return false; }
+      for (const q of fpPts(f, 9)) { if (icao === "SBMT" && marteE(q[0], q[1]) > -3) return false; if (rwD(q[0], q[1]) < RWH + 9 || riverE(q[0], q[1]) < BANK_W + RIVER_CFG.big.rw + 6) return false; for (const t of taxi) if (polyDist(t.pts, q[0], q[1]) < TW / 2 + 2) return false; if (!noStreet) for (const r of streets) if (polyDist(r.pts, q[0], q[1]) < r.w / 2 + 3) return false; }
       for (const o of placed) if (fpHit(f, o, m)) return false;
       return true;
     };
@@ -2430,10 +2539,10 @@ function buildLandmarks() {
       for (let k = 0; k <= tries; k++, f.hw *= 0.8, f.hd *= 0.8) if (free(f, 1.5, noStreet)) { placed.push(f); LANDMARK_FP.push(f); return f; }
       return null;
     };
-    placed.push({ key, icao, x: s.x, z: s.z, hw: 12, hd: 12, rot: 0 });   // o heliponto de partida fica livre
-    padMesh(s.x, y, s.z, 20, texHelipad("concrete"));
+    placed.push({ key, icao, x: s.x, z: s.z, hw: icao === "SBMT" ? MARTE.heliSize / 2 + 4 : 12, hd: icao === "SBMT" ? MARTE.heliSize / 2 + 4 : 12, rot: 0 });   // o heliponto de partida fica livre
+    if (icao !== "SBMT") padMesh(s.x, y, s.z, 20, texHelipad("concrete"));   // o do Campo de Marte (11/28) é pintado no chão do aeroporto
     // pátios: polígonos de concreto rentes ao chão
-    for (const a of A.aprons) {
+    for (const a of (icao === "SBMT" ? [] : A.aprons)) {
       const tri = THREE.ShapeUtils.triangulateShape(a.map(q => new THREE.Vector2(q[0], q[1])), []), V = a.map(q => [q[0], terrainRaw(q[0], q[1]) + 0.1, q[1]]);
       for (const t of tri) { dg.tri(V[t[0]], V[t[1]], V[t[2]], APRON); dg.tri(V[t[0]], V[t[2]], V[t[1]], APRON); }
     }
@@ -2445,7 +2554,8 @@ function buildLandmarks() {
       const f = fit(r, icao === "SBGR" ? 1.2 : 1.7, icao === "SBGR" ? [24, 90, 20, 70] : [14, 34, 12, 26], 3); if (!f) continue;
       const w = f.hw * 2, d = f.hd * 2, h = 6.5 + Math.min(w, d) * 0.14, y0 = terrainRaw(f.x, f.z) - 0.6, k = (rngL() * 4) | 0;
       B(g, f.x, y0, f.z, w, h + 0.6, d, HCOL[k], f.rot, "um hangar " + nmA); g.roof(f.x, y0 + h + 0.6, f.z, w, d, Math.min(3.6, d * 0.17), RCOL[k], -f.rot, 0.4);
-      let nx = -Math.sin(f.rot), nz = Math.cos(f.rot); if (rwD(f.x + nx * 5, f.z + nz * 5) > rwD(f.x - nx * 5, f.z - nz * 5)) { nx = -nx; nz = -nz; }
+      let nx = -Math.sin(f.rot), nz = Math.cos(f.rot); const near = icao === "SBMT" ? (x, z) => Math.min(...taxi.map(t => polyDist(t.pts, x, z))) : rwD; if (near(f.x + nx * 5, f.z + nz * 5) > near(f.x - nx * 5, f.z - nz * 5)) { nx = -nx; nz = -nz; }
+      f.door = [nx, nz];
       B(g, f.x + nx * (d / 2 + 0.06), y0 + 0.6, f.z + nz * (d / 2 + 0.06), w * 0.72, h * 0.8, 0.3, 0x4a5058, f.rot);
     }
     // prédios comuns (administração, oficinas, a área militar do Marte): os maiores primeiro
@@ -2458,13 +2568,14 @@ function buildLandmarks() {
     if (icao !== "SBMT") { let np = 0; for (const a of A.aprons) { if (np >= (icao === "SBGR" ? 7 : 3)) break; const cx = a.reduce((t, q) => t + q[0], 0) / a.length, cz = a.reduce((t, q) => t + q[1], 0) / a.length, f = { key, icao, x: cx, z: cz, hw: 16, hd: 15, rot: s.yaw + 1.2 }; if (!free(f, 2)) continue; placed.push(f); np++; plane(cx, terrainRaw(cx, cz), cz, f.rot); } }
     // helipontos: os do mapa real que cabem (o Marte tem 73; ficam os maiores, a 15 m ou mais um do outro)
     s.pads = [{ x: s.x, z: s.z }];
-    for (const q of A.pads) {
+    for (const q of (icao === "SBMT" ? [] : A.pads)) {   // as vagas do Campo de Marte saem em buildMarte, depois de tudo posto
       if (s.pads.length >= 14) break;
       if (s.pads.some(o => Math.hypot(o.x - q[0], o.z - q[1]) < 15) || rwD(q[0], q[1]) < RWH + 12 || placed.some(o => o.hw < 100 && fpIn(o, q[0], q[1], 5))) continue;
       s.pads.push({ x: q[0], z: q[1] }); const py = terrainRaw(q[0], q[1]) + 0.2, n = padQ.p.length / 3, h = 4.5;
       padQ.p.push(q[0] - h, py, q[1] - h, q[0] - h, py, q[1] + h, q[0] + h, py, q[1] + h, q[0] + h, py, q[1] - h); padQ.u.push(0, 1, 0, 0, 1, 0, 1, 1); padQ.i.push(n, n + 1, n + 2, n, n + 2, n + 3);
     }
   }
+  if (SITES.marte) buildMarte(g, lit);
   if (padQ.i.length) {
     const pg = new THREE.BufferGeometry(); pg.setAttribute("position", new THREE.Float32BufferAttribute(padQ.p, 3)); pg.setAttribute("uv", new THREE.Float32BufferAttribute(padQ.u, 2)); pg.setIndex(padQ.i); pg.computeVertexNormals();
     const pm = new THREE.Mesh(pg, new THREE.MeshLambertMaterial({ map: texHelipad("concrete"), transparent: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -10 })); pm.renderOrder = 3; pm.receiveShadow = true; scene.add(pm);
@@ -2487,13 +2598,16 @@ function buildLandmarks() {
     // A ponte estaiada é a exceção — ela é do rio.
     const FPK = { tower: [16, 16, 0], slab: [58, 15, 0], church: [19, 31, 0], masp: [38, 13, 0], masts: [(e.key === "jaragua" ? 34 : 64), 5, 0], padtower: [19, 19, 0.3], hospital: [31, 21, 0], stadium: [106, 83, 0], obelisk: [5, 5, 0], dome: [33, 33, 0], track: [150, 95, 0], water: [250, 16, 0.25], circuit: [232, 150, 0], strip: [66, 17, 0] }[e.kind];
     const fpsAt = (px, pz) => !FPK ? [] : [{ key: e.key, x: px, z: pz, hw: FPK[0], hd: FPK[1], rot: FPK[2] }].concat(e.kind === "track" ? [{ key: e.key, x: px, z: pz - 112, hw: 60, hd: 8, rot: 0 }] : []);
+    if (e.key === "anhembi" && SITES.marte) {                     // sambódromo: na vida real fica entre a Av. Olavo Fontoura (sul do Campo de Marte) e a marginal; aqui, no vão entre a avenida de contorno e a marginal
+      const q = marteFrame().P(372, -173); LANDMARK_NUDGES.push({ key: e.key, dx: +(q[0] - x).toFixed(0), dz: +(q[1] - z).toFixed(0), why: "entre a avenida de contorno do Campo de Marte e a marginal" }); x = q[0]; z = q[1];
+    }
     let riverDir = null, hops = 0;                               // espremida entre o rio e uma avenida, a referência salta para o outro lado da avenida
     if (e.kind !== "cablebridge") for (let k = 0; k < 10; k++) {
       const F = fpsAt(x, z), P = [].concat(...F.map(f => fpPts(f, 14))); let push = null;
       const away = (qx, qz, d, why) => { const dl = Math.hypot(x - qx, z - qz); if (!push || d > push.d) push = dl > 1 ? { d, nx: (x - qx) / dl, nz: (z - qz) / dl, why } : { d, nx: 0, nz: -1, why }; };
       const nearOn = pts => { let b = null; for (let i = 1; i < pts.length; i++) { const h = distSeg(x, z, pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]); if (!b || h.d < b.d) b = h; } return b; };
       for (const rv of GEODATA.rivers) { let w = 0; for (const q of P) w = Math.max(w, riverDout(rv) + 5 - polyDist(rv.axis, q[0], q[1])); if (w > 0) { const b = nearOn(rv.axis); away(b.qx, b.qz, w, "dentro da faixa do " + rv.name); riverDir = [push.nx, push.nz]; } }
-      if (!push) for (const r of GEODATA.roads) { if (r.cls === "taxi" || r.cls === "ponte") continue; let w = 0; for (const q of P) w = Math.max(w, r.w / 2 + 3 - polyDist(r.pts, q[0], q[1])); if (w > 0) { const b = nearOn(r.pts); away(b.qx, b.qz, w, "em cima de " + r.name); if (riverDir && hops < 2 && push.nx * riverDir[0] + push.nz * riverDir[1] < 0) { hops++; push = { d: 2 * Math.max(FPK[0], FPK[1]) + r.w + 6, nx: riverDir[0], nz: riverDir[1], why: "sem espaço entre o rio e a " + r.name + ": passa para o outro lado" }; } } }
+      if (!push) for (const r of GEODATA.roads) { if (r.cls === "taxi" || r.cls === "ponte") continue; let w = 0; for (const q of P) w = Math.max(w, r.w / 2 + 3 - polyDist(r.pts, q[0], q[1])); if (w > 0) { const b = nearOn(r.pts); away(b.qx, b.qz, w, "em cima de " + r.name); if (riverDir && hops < 2 && !r.ring && push.nx * riverDir[0] + push.nz * riverDir[1] < 0) { hops++; push = { d: 2 * Math.max(FPK[0], FPK[1]) + r.w + 6, nx: riverDir[0], nz: riverDir[1], why: "sem espaço entre o rio e a " + r.name + ": passa para o outro lado" }; } } }
       if (!push) for (const o of LANDMARK_FP) if (o.key !== e.key && F.some(f => fpHit(f, o, 2))) away(o.x, o.z, 14, "sobre " + o.key);
       if (!push) break;
       x += push.nx * (push.d + 2); z += push.nz * (push.d + 2);
@@ -2631,7 +2745,7 @@ function nogoInit() {
   for (const k in SITES) for (const l of SITES[k].lines || []) mark(l[0], l[1], l[2], l[3], l[4] + 6);   // traçado de referência comprida (ponte estaiada)
   NOGO.key = key;
 }
-function nogo(x, z) { if (!NOGO.set) nogoInit(); return NOGO.set.has(NOGO.key(Math.floor(x / NOGO.cell), Math.floor(z / NOGO.cell))) || riverE(x, z) < BANK_W + 4; }   // avenida, pista de aeroporto ou faixa de rio
+function nogo(x, z) { if (!NOGO.set) nogoInit(); return NOGO.set.has(NOGO.key(Math.floor(x / NOGO.cell), Math.floor(z / NOGO.cell))) || riverE(x, z) < BANK_W + 4 || marteReserved(x, z); }   // avenida, pista de aeroporto, faixa de rio ou terreno do Campo de Marte
 // rua da malha: faixa de STREET metros em volta de cada borda de lote (é onde a textura do chão pinta o asfalto)
 function streetAt(x, z) {
   const MB = MAPSPEC.map, fx = (((x - MB.x0) % LOT) + LOT) % LOT, fz = (((z - MB.z0) % LOT) + LOT) % LOT;
@@ -2856,6 +2970,7 @@ function buildRoads() {
   const bankZone = (x, z) => { for (const rv of GEODATA.rivers) { const d = polyDist(rv.axis, x, z); if (d > riverHalf(rv) + riverGap(rv) - 3 && d < riverDout(rv) + 3) return true; } return false; };
   for (const r of GEODATA.roads) {
     const P = r.prof = roadProfile(r), n = P.n, k = ROAD_COL[r.cls] || 0, u0 = (k * 170 + 5) / RT_W, u1 = (k * 170 + 165) / RT_W, E = [];   // E[i] = [esquerda, direita] de cada amostra
+    if (r.painted) continue;                                         // taxiway do Campo de Marte: o piso é pintado no chão do aeroporto
     for (let i = 0; i < n; i++) {
       const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1), tl = Math.hypot(P.x[b] - P.x[a], P.z[b] - P.z[a]) || 1, nx = -(P.z[b] - P.z[a]) / tl, nz = (P.x[b] - P.x[a]) / tl, f = clamp(P.e[i], 0, 1), row = [];
       for (const q of [-0.5, 0, 0.5]) { const x = P.x[i] + nx * r.w * q, z = P.z[i] + nz * r.w * q, y = lerp(roadGround(r, x, z), P.y[i], q === 0 ? 1 : f); P3.push(x, y, z); U.push(lerp(u0, u1, q + 0.5), P.s[i] / 24); if (q) row.push([x, y, z]); }
@@ -2890,7 +3005,7 @@ function buildRoads() {
 const CT = { cars: null, list: [], dummy: null, roads: [] };
 function citySetup() {
   const g = new GB(); g.box(0, 0.25, 0, 4.2, 0.8, 1.8, [1, 1, 1]); g.box(-0.2, 1.05, 0, 2.2, 0.6, 1.6, [0.16, 0.25, 0.33]); GEO.car = g.geo();
-  CT.roads = GEODATA.roads.filter(r => r.cls !== "ponte" && r.cls !== "taxi").map(r => { const cum = [0]; for (let i = 1; i < r.pts.length; i++) cum.push(cum[i - 1] + Math.hypot(r.pts[i][0] - r.pts[i - 1][0], r.pts[i][1] - r.pts[i - 1][1])); return { pts: r.pts, cum, L: cum[cum.length - 1], lanes: (ROAD_LANES[r.cls] || ROAD_LANES.avenida).map(l => l * r.w / (ROAD_DESIGN_W[r.cls] || 22)), prof: r.prof, bank: r.bank }; });
+  CT.roads = GEODATA.roads.filter(r => r.cls !== "ponte" && r.cls !== "taxi").map(r => { const cum = [0]; for (let i = 1; i < r.pts.length; i++) cum.push(cum[i - 1] + Math.hypot(r.pts[i][0] - r.pts[i - 1][0], r.pts[i][1] - r.pts[i - 1][1])); return { pts: r.pts, cum, L: cum[cum.length - 1], lanes: (ROAD_LANES[r.cls] || ROAD_LANES.avenida).map(l => l * r.w / (ROAD_DESIGN_W[r.cls] || 22)), prof: r.prof, bank: r.bank, loop: Math.hypot(r.pts[0][0] - r.pts[r.pts.length - 1][0], r.pts[0][1] - r.pts[r.pts.length - 1][1]) < 1 }; });
   const total = CT.roads.reduce((a, r) => a + r.L, 0), NC = GFX.phone ? 220 : 360, rng = mkRng(77), col = new THREE.Color();
   const CC = [0xf4f2ec, 0xc23b2b, 0x2f6f9a, 0x4a4c52, 0xb9bec4, 0xe2b53a, 0x3f8a4a, 0x8f959c, 0xdfe3e6, 0x26364f];
   CT.cars = new THREE.InstancedMesh(GEO.car, MAT.flat, NC); CT.cars.frustumCulled = false; scene.add(CT.cars); CT.dummy = new THREE.Object3D(); CT.list = [];
@@ -3163,7 +3278,7 @@ function cityTrees() {
 
 function cityUpdate(dt) {
   if (CT.cars) { const low = heli && !heli.done && heli.y - baseH(heli.x, heli.z) < 14; for (const c of CT.list) { if (low && Math.hypot(c.x - heli.x, c.z - heli.z) < 42) continue;   // o trânsito para quando o helicóptero desce na pista
-      c.s += c.dir * c.v * dt; const L = CT.roads[c.ri].L; if (c.s < 0) { c.s = 0; c.dir = 1; } else if (c.s > L) { c.s = L; c.dir = -1; } } carsPlace(); }
+      c.s += c.dir * c.v * dt; const L = CT.roads[c.ri].L; if (CT.roads[c.ri].loop) c.s = ((c.s % L) + L) % L; else if (c.s < 0) { c.s = 0; c.dir = 1; } else if (c.s > L) { c.s = L; c.dir = -1; } } carsPlace(); }   // na avenida que fecha em volta, o carro segue dando a volta
   if (!CITYSP.chunks.length || !camera) return;
   CITYSP.vt = (CITYSP.vt || 0) - dt; if (CITYSP.vt > 0 && dt < 0.5) return; CITYSP.vt = 0.25;
   const cx = camera.position.x, cz = camera.position.z, R = (GFX.cityRange || 2200) + 710;
@@ -3179,6 +3294,149 @@ function cityDrawMap(c, X) {
     c.fillStyle = "rgba(60,50,45," + (0.12 + 0.5 * clamp(dn, 0, 1)).toFixed(2) + ")"; c.fillRect(i, j, st, st);
   }
 }
+
+/* =========================================================================
+   CAMPO DE MARTE — o que se vê: o chão do aeroporto pintado numa textura só (gramado, pátios, taxiways
+   com curvas e linhas, faixas de espera, letras, heliponto 11/28 e vagas), lida pelo material do relevo;
+   e, em 3D, o muro, as luzes azuis das taxiways, as luzes do heliponto, aviões no pátio e a biruta.
+   A planta (coordenadas, taxiways, contorno) está em 28_marte.js.
+   ========================================================================= */
+function martePolyIn(P, x, z) { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) if ((P[i][1] > z) !== (P[j][1] > z) && x < P[i][0] + (z - P[i][1]) * (P[j][0] - P[i][0]) / (P[j][1] - P[i][1])) c = !c; return c; }
+function marteCCW(p) { let A = 0; for (let i = 0; i < p.length; i++) { const a = p[i], b = p[(i + 1) % p.length]; A += a[0] * b[1] - b[0] * a[1]; } return A < 0 ? p.slice().reverse() : p; }   // todos no mesmo sentido: a união pela regra "nonzero" não abre buraco
+
+function buildMarte(g, lit) {
+  const F = marteFrame(), P = F.P, S = F.S, s0 = SITES.marte, TW = TAXI_W.SBMT, H = MARTE.heliSize;
+  const T = GEODATA.roads.filter(r => r.cls === "taxi" && r.icao === "SBMT"), tx = n => T.find(t => t.name === n);
+  const fp = LANDMARK_FP.filter(f => f.icao === "SBMT"), y0 = s0.y;
+  const at = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  // ---- pátios: os do mapa real, uma faixa de piso dos dois lados da F, o pátio leste (vagas junto da J), a base do heliponto e a frente de cada hangar
+  const AP = MARTE.aprons = [];
+  for (const a of GEODATA.aero.SBMT.aprons) AP.push(marteCCW(a));
+  const rect = (c, u, hl, hw) => marteCCW([[c[0] - u[0] * hl + u[1] * hw, c[1] - u[1] * hl - u[0] * hw], [c[0] + u[0] * hl + u[1] * hw, c[1] + u[1] * hl - u[0] * hw], [c[0] + u[0] * hl - u[1] * hw, c[1] + u[1] * hl + u[0] * hw], [c[0] - u[0] * hl - u[1] * hw, c[1] - u[1] * hl + u[0] * hw]]);
+  const band = (pts, hw) => { for (let i = 1; i < pts.length; i++) { const a = pts[i - 1], b = pts[i], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; AP.push(rect(at(a, b, 0.5), [(b[0] - a[0]) / L, (b[1] - a[1]) / L], L / 2 + hw * 0.42, hw)); } };
+  band(tx("Taxiway F").pts, 17); band(tx("Acesso do heliponto").pts, 16); band(tx("Taxiway do pátio norte").pts.slice(-2), 9);
+  AP.push(marteCCW([P(86, -72), P(121, -72), P(121, -46), P(86, -46)]));
+  AP.push(marteCCW([P(266, -66), P(384, -66), P(384, -42), P(266, -42)]));   // pátio de helicópteros, ao sul da taxiway A, a oeste do heliponto
+  AP.push(rect([s0.x, s0.z], [1, 0], H / 2 + 4, H / 2 + 4));
+  const taxiNear = (x, z) => { let b = null; for (const t of T) for (let i = 1; i < t.pts.length; i++) { const h = distSeg(x, z, t.pts[i - 1][0], t.pts[i - 1][1], t.pts[i][0], t.pts[i][1]); if (!b || h.d < b.d) b = h; } return b; };
+  const doors = [];
+  for (const f of fp) if (f.door) {
+    const n = f.door, c = [f.x + n[0] * f.hd, f.z + n[1] * f.hd]; let t = 0; while (t < 46 && taxiNear(c[0] + n[0] * t, c[1] + n[1] * t).d > TW / 2) t += 1;
+    if (t >= 46) continue; const len = Math.max(4, t - TW / 2 + 1.5); AP.push(rect([c[0] + n[0] * len / 2, c[1] + n[1] * len / 2], [Math.cos(f.rot), Math.sin(f.rot)], f.hw, len / 2)); doors.push([c, n]);
+  }
+  const inAp = (x, z) => AP.some(p => martePolyIn(p, x, z));
+  // ---- vagas de helicóptero: primeiro as do mapa real; depois, se faltar, ao longo da F. Em piso, longe das taxiways, das construções e umas das outras
+  const pads = s0.pads = [{ x: s0.x, z: s0.z }], cands = GEODATA.aero.SBMT.pads.map(q => [q[0], q[1]]);
+  for (let s = 274; s <= 378; s += 13) cands.push(P(s, -54));                                                        // pátio de helicópteros
+  for (let s = 88; s <= 120; s += 6) for (let o = -50; o >= -70; o -= 6) cands.push(P(s, o));                   // pátio leste
+  for (let a = 0; a < 24; a++) { const r = 21 + (a % 2) * 4, t = a / 24 * Math.PI * 2; cands.push([s0.x + Math.cos(t) * r, s0.z + Math.sin(t) * r]); }   // em volta do heliponto
+  { const fpts = tx("Taxiway F").pts; for (let i = 1; i < fpts.length; i++) { const a = fpts[i - 1], b = fpts[i], L = Math.hypot(b[0] - a[0], b[1] - a[1]), nx = -(b[1] - a[1]) / L, nz = (b[0] - a[0]) / L; for (let t = 6; t < L; t += 13) for (const sd of [-1, 1]) { const q = at(a, b, t / L); cands.push([q[0] + nx * sd * (TW / 2 + 6.4), q[1] + nz * sd * (TW / 2 + 6.4)]); } } }
+  const padOk = (x, z) => marteE(x, z) < -8 && S(x, z)[1] < -36 && Math.hypot(x - s0.x, z - s0.z) >= 20.5 && pads.every(o => Math.hypot(o.x - x, o.z - z) >= 12.5) && taxiNear(x, z).d >= TW / 2 + 5 && !fp.some(f => fpIn(f, x, z, 5.3)) && [[0, 0], [4.2, 0], [-4.2, 0], [0, 4.2], [0, -4.2]].every(([u, v]) => inAp(x + u, z + v));
+  for (const q of cands) { if (pads.length >= 27) break; if (padOk(q[0], q[1])) pads.push({ x: q[0], z: q[1] }); }
+  // ---- aviões pequenos estacionados: no pátio norte (militar) e no pátio leste
+  const planes = [], planeOk = (x, z) => marteE(x, z) < -10 && taxiNear(x, z).d >= TW / 2 + 7 && !fp.some(f => fpIn(f, x, z, 7)) && pads.every(o => Math.hypot(o.x - x, o.z - z) >= 14) && planes.every(o => Math.hypot(o[0] - x, o[1] - z) >= 15) && [[0, 0], [5, 0], [-5, 0], [0, 5], [0, -5]].every(([u, v]) => inAp(x + u, z + v));
+  for (let s = 20; s < 170 && planes.length < 6; s += 8) for (let o = 58; o < 90 && planes.length < 6; o += 8) { const q = P(s, o); if (planeOk(q[0], q[1])) planes.push(q); }
+  for (let s = 88; s < 120 && planes.length < 8; s += 8) for (let o = -70; o < -48; o += 8) { const q = P(s, o); if (planeOk(q[0], q[1])) planes.push(q); }
+  for (const q of planes) { const y = terrainRaw(q[0], q[1]), r = F.rot + Math.PI / 2, ux = Math.cos(r), uz = Math.sin(r), W = 0xf1f1ec;
+    g.add(new THREE.CylinderGeometry(0.55, 0.7, 6.8, 7, 1), W, trs(q[0], y + 1.45, q[1], -r, 1, 1, 1, 0, Math.PI / 2));
+    g.add(new THREE.ConeGeometry(0.55, 2.6, 7), W, trs(q[0] - ux * 4.6, y + 1.6, q[1] - uz * 4.6, -r, 1, 1, 1, 0, Math.PI / 2));
+    g.box(q[0] + ux * 0.9, y + 2.05, q[1] + uz * 0.9, 1.4, 0.12, 10.4, W, -r); g.box(q[0] - ux * 5.3, y + 1.8, q[1] - uz * 5.3, 0.9, 0.1, 3.6, W, -r); g.box(q[0] - ux * 5.4, y + 1.8, q[1] - uz * 5.4, 1.0, 1.5, 0.1, 0x2f5f8a, -r);
+    g.box(q[0] + ux * 2.0, y + 1.75, q[1] + uz * 2.0, 1.3, 0.45, 1.05, 0x3d4f60, -r);
+    addSolid({ x: q[0], z: q[1], hw: 4.4, hd: 5.3, rot: r, top: y + 2.3, name: "um avião no pátio" }); }
+  // ---- muro na divisa do terreno, em trechos de até 12 m que acompanham o chão
+  const G = marteGround();
+  for (let i = 0; i < G.length; i++) {
+    const a = G[i], b = G[(i + 1) % G.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.ceil(L / 12)), rot = Math.atan2(b[1] - a[1], b[0] - a[0]);
+    for (let k = 0; k < n; k++) { const p = at(a, b, k / n), q = at(a, b, (k + 1) / n), m = at(p, q, 0.5), ya = terrainRaw(p[0], p[1]), yb = terrainRaw(q[0], q[1]), lo = Math.min(ya, yb) - 0.4, hi = Math.max(ya, yb) + 2.1;
+      B(g, m[0], lo, m[1], L / n + 0.12, hi - lo, 0.3, 0xd3cfc3, rot, "o muro do aeroporto"); g.box(m[0], hi, m[1], L / n + 0.12, 0.12, 0.42, 0xa9a59a, -rot); }
+  }
+  // ---- luzes: azuis nas bordas das taxiways, amarelas em volta do heliponto
+  for (const t of T) { if (t.name === "Acesso do heliponto") continue; const Q = polyResample(t.pts, 24);
+    for (let i = 1; i < Q.length; i++) { const a = Q[i - 1], b = Q[i], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / L, nz = (b[0] - a[0]) / L;
+      for (const sd of [-1, 1]) { const x = b[0] + nx * sd * (TW / 2 + 0.8), z = b[1] + nz * sd * (TW / 2 + 0.8), [, o] = S(x, z); if (Math.abs(o) < 14 || T.some(o2 => o2 !== t && polyDist(o2.pts, x, z) < TW / 2 + 0.5) || inAp(x, z)) continue; lit(x, terrainRaw(x, z) + 0.05, z, 0.35, 0.4, 0.35, [0.25, 0.45, 1]); } } }
+  for (let k = 0; k < 16; k++) { const a = k / 16 * Math.PI * 2, r = H / 2 + 1.2, c = Math.cos(a), sn = Math.sin(a), m = Math.max(Math.abs(c), Math.abs(sn)); lit(s0.x + c / m * r, y0 + 0.05, s0.z + sn / m * r, 0.4, 0.35, 0.4, [1, 0.85, 0.3]); }
+  // ---- biruta, na grama entre a taxiway A e o heliponto
+  { const q = P(222, -50), y = terrainRaw(q[0], q[1]); g.cyl(q[0], y, q[1], 0.08, 0.06, 6, 5, 0xdddddd);
+    const sg = new GB(); sg.add(new THREE.CylinderGeometry(0.16, 0.42, 2.6, 7, 1, true), 0xf07a22, trs(1.3, 0, 0, 0, 1, 1, 1, 0, -Math.PI / 2)); sg.box(0.9, -0.2, 0, 0.5, 0.42, 0.01, 0xffffff);
+    const sock = sg.mesh(MAT.flat2); sock.position.set(q[0], y + 5.9, q[1]); scene.add(sock); PROPS.sock = sock; }
+  martePaint(T, AP, doors, pads);
+}
+
+/* ---------------- o chão pintado ---------------- */
+function martePaint(T, AP, doors, pads) {
+  const F = marteFrame(), P = F.P, s0 = SITES.marte, TW = TAXI_W.SBMT, H = MARTE.heliSize, G = marteGround(), m = MARTE.verge + MARTE.ringW / 2 + 2;
+  const xs = G.map(q => q[0]), zs = G.map(q => q[1]), x0 = Math.min(...xs) - m, z0 = Math.min(...zs) - m, w = Math.max(...xs) + m - x0, h = Math.max(...zs) + m - z0;
+  const k = GFX.phone ? 3.2 : 5, cw = Math.ceil(w * k), ch = Math.ceil(h * k), rng = mkRng(1932);
+  const cv = document.createElement("canvas"); cv.width = cw; cv.height = ch; const c = cv.getContext("2d");
+  c.setTransform(k, 0, 0, k, -x0 * k, -z0 * k); c.lineJoin = "round";
+  const path = (pts, close) => { c.beginPath(); pts.forEach((q, i) => i ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1])); if (close) c.closePath(); };
+  const W = pts => pts.map(q => P(q[0], q[1]));
+  const rounded = (pts, r) => { c.beginPath(); c.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < pts.length - 1; i++) c.arcTo(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], r); c.lineTo(pts[pts.length - 1][0], pts[pts.length - 1][1]); };
+  const stroke = (wd, col, cap) => { c.lineWidth = wd; c.strokeStyle = col; c.lineCap = cap || "round"; c.stroke(); };
+  // 1. gramado: até o meio da avenida de contorno, por baixo dela
+  path(G, true); c.fillStyle = "#86a04e"; c.fill(); stroke(2 * (MARTE.verge + MARTE.ringW / 2), "#86a04e");
+  c.globalCompositeOperation = "source-atop";
+  for (let o = -240, n = 0; o < 240; o += 7, n++) { path(W([[-80, o], [600, o], [600, o + 7], [-80, o + 7]]), true); c.fillStyle = n % 2 ? "rgba(255,250,210,0.06)" : "rgba(30,50,10,0.04)"; c.fill(); }   // faixas do corte da grama
+  for (let i = 0; i < 70; i++) { const x = x0 + rng() * w, z = z0 + rng() * h, r = 6 + rng() * 22; c.beginPath(); c.arc(x, z, r, 0, 7); c.fillStyle = rng() < 0.5 ? "rgba(60,80,25,0.07)" : "rgba(190,190,120,0.06)"; c.fill(); }
+  for (let i = 0; i < 9000; i++) { c.fillStyle = rng() < 0.5 ? "rgba(40,60,20,0.10)" : "rgba(230,230,170,0.07)"; c.fillRect(x0 + rng() * w, z0 + rng() * h, 0.4 + rng() * 2.2, 0.4 + rng() * 2.2); }
+  c.globalCompositeOperation = "source-over";
+  // 2. estrada de ronda, por dentro do muro
+  path(marteOffset(-5), true); stroke(3.2, "rgba(168,154,124,0.85)"); stroke(0.5, "rgba(120,108,86,0.35)");
+  // 3. acostamento e área de parada nas pontas da pista (a pista em si é a malha de 56_landmarks)
+  path(W([[-14, 0], [414, 0]])); stroke(30, "#8a8c86", "butt"); path(W([[-14, 0], [0.5, 0]])); stroke(24, "#5b5e62", "butt"); path(W([[399.5, 0], [414, 0]])); stroke(24, "#5b5e62", "butt");
+  // 4. pátios de concreto, com juntas de placa
+  c.beginPath(); for (const p of AP) { p.forEach((q, i) => i ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1])); c.closePath(); }
+  c.fillStyle = "#aaa79e"; c.fill("nonzero"); c.save(); c.clip("nonzero");
+  for (let s = -40; s < 600; s += 5) { path(W([[s, -240], [s, 240]])); stroke(0.12, "rgba(70,68,62,0.30)", "butt"); }
+  for (let o = -240; o < 240; o += 5) { path(W([[-40, o], [600, o]])); stroke(0.12, "rgba(70,68,62,0.30)", "butt"); }
+  for (let i = 0; i < 700; i++) { c.beginPath(); c.ellipse(x0 + rng() * w, z0 + rng() * h, 0.6 + rng() * 2.6, 0.4 + rng() * 1.6, rng() * 3, 0, 7); c.fillStyle = rng() < 0.7 ? "rgba(60,58,52,0.10)" : "rgba(230,228,220,0.10)"; c.fill(); }
+  c.restore();
+  // 5. taxiways: caminhos com cantos arredondados e concordâncias nas junções
+  const M = MARTE.taxi, tp = n => (M.find(t => t.ref === n || t.name === n) || {}).pts;
+  const PATHS = [[[tp("B")[1], tp("A")[0], tp("A")[1], tp("E")[1]], 14], [[tp("G")[0], tp("G")[1]].concat(tp("Taxiway do pátio norte").slice(1)), 14], [tp("C"), 0], [tp("Saída do meio da pista"), 0], [tp("M"), 0], [tp("J"), 10], [tp("F"), 18], [tp("Acesso do heliponto"), 6]];
+  const unit = (a, b) => { const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [(b[0] - a[0]) / L, (b[1] - a[1]) / L]; };
+  const FIL = [];                                                     // [ponto da junção, saída da via que chega, direção da via principal, lados, raio]
+  for (const [s, dirs] of [[14, [1]], [127, [-1, 1]], [253, [-1, 1]], [392, [-1]]]) FIL.push([[s, -7.5], [0, -1], [1, 0], dirs, 16]);
+  for (const [s, dirs] of [[14, [1]], [127, [-1, 1]]]) FIL.push([[s, 7.5], [0, 1], [1, 0], dirs, 16]);
+  for (const s of [127, 253]) FIL.push([[s, -30], [0, 1], [1, 0], [-1, 1], 14]);
+  FIL.push([[127, -30], unit([127, -30], [125, -42]), [1, 0], [-1, 1], 14]);
+  FIL.push([[127, 48], [0, -1], unit([14, 50], [127, 48]), [-1, 1], 12]); FIL.push([[127, 48], [0, 1], unit([127, 48], [164, 51]), [-1, 1], 12]);
+  FIL.push([[106.5, -80.8], unit([106.5, -80.8], [125, -42]), unit([100.7, -78.6], [220.6, -123.5]), [-1, 1], 14]);
+  FIL.push([[235.5, -128.2], unit([235.5, -128.2], [236.5, -100]), unit([229.6, -126.8], [246.6, -131.8]), [-1, 1], 12]);
+  const each = fn => { for (const [pts, r] of PATHS) { const q = W(pts); if (r) rounded(q, r); else path(q); fn(); } for (const [Q, o, a, dirs, R] of FIL) for (const d of dirs) { const A = P(Q[0] + o[0] * R, Q[1] + o[1] * R), C = P(Q[0], Q[1]), Z = P(Q[0] + a[0] * d * R, Q[1] + a[1] * d * R); c.beginPath(); c.moveTo(A[0], A[1]); c.quadraticCurveTo(C[0], C[1], Z[0], Z[1]); fn(); } };
+  each(() => stroke(TW + 5, "#8f918a")); each(() => stroke(TW, "#717478"));
+  for (let i = 0; i < 1600; i++) { const t = T[(rng() * T.length) | 0], q = polyResample(t.pts, 3), p = q[(rng() * q.length) | 0], a = rng() * 6.28, d = rng() * TW * 0.45; c.fillStyle = rng() < 0.6 ? "rgba(40,40,44,0.10)" : "rgba(160,160,160,0.08)"; c.fillRect(p[0] + Math.cos(a) * d, p[1] + Math.sin(a) * d, 0.5 + rng() * 1.8, 0.4 + rng() * 1.2); }
+  // 6. linhas amarelas (com contorno escuro, como no concreto de verdade)
+  each(() => stroke(1.05, "rgba(26,26,28,0.75)")); each(() => stroke(0.5, "#e2b51f"));
+  const lead = (a, b) => { c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); stroke(0.75, "rgba(26,26,28,0.6)", "butt"); stroke(0.32, "#e2b51f", "butt"); };
+  for (const t of GEODATA.aero.SBMT.taxi) if (!t.ref && polyLen(t.pts) > 6) { const ok = t.pts.every(q => Math.abs(F.S(q[0], q[1])[1]) > 36 && marteE(q[0], q[1]) < -6 && AP.some(p => martePolyIn(p, q[0], q[1]))); if (ok) { path(t.pts); stroke(0.75, "rgba(26,26,28,0.6)"); stroke(0.32, "#e2b51f"); } }
+  for (const q of pads) { const [s, o] = F.S(q.x, q.z); if (s > 262 && s < 388 && o < -42 && o > -66) lead(P(s, -30 - TW / 2), P(s, o + 4.6)); }   // do pátio de helicópteros até a A
+  for (const [d, n] of doors) { let b = null; for (const t of T) for (let i = 1; i < t.pts.length; i++) { const q = distSeg(d[0], d[1], t.pts[i - 1][0], t.pts[i - 1][1], t.pts[i][0], t.pts[i][1]); if (!b || q.d < b.d) b = q; } if (b && b.d < 46) lead([d[0] + n[0] * 1.5, d[1] + n[1] * 1.5], [b.qx, b.qz]); }
+  // 7. faixas de espera da pista: duas contínuas do lado da taxiway, duas tracejadas do lado da pista
+  for (const [s, sg] of [[14, -1], [127, -1], [253, -1], [392, -1], [14, 1], [127, 1]]) {
+    const o0 = sg * MARTE.hold; path(W([[s - TW / 2, o0 - 1.5], [s + TW / 2, o0 - 1.5], [s + TW / 2, o0 + 1.5], [s - TW / 2, o0 + 1.5]]), true); c.fillStyle = "#26262a"; c.fill();
+    for (const [d, dash] of [[0.9, false], [0.3, false], [-0.3, true], [-0.9, true]]) { const o = o0 + sg * d; for (let a = s - TW / 2 + 0.3; a < s + TW / 2 - 0.3; a += dash ? 1.6 : 99) { const b = dash ? Math.min(a + 0.9, s + TW / 2 - 0.3) : s + TW / 2 - 0.3; path(W([[a, o], [b, o]])); stroke(0.3, "#e2b51f", "butt"); } }
+  }
+  // 8. letras das taxiways (placa pintada no chão: fundo preto, letra amarela), legíveis com o norte para cima
+  const tag = (txt, s, o) => { const q = P(s, o); c.save(); c.translate(q[0], q[1]); c.rotate(F.rot + Math.PI); c.fillStyle = "#1d1d20"; c.fillRect(-1.4, -1.6, 2.8, 3.2); c.strokeStyle = "#e2b51f"; c.lineWidth = 0.16; c.strokeRect(-1.25, -1.45, 2.5, 2.9); c.fillStyle = "#f0c42a"; c.font = "bold 2.4px Arial"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(txt, 0, 0.12); c.restore(); };
+  for (const s of [70, 200, 330]) tag("A", s, -33); tag("B", 17, -24); tag("C", 130, -24); tag("E", 389, -24); tag("G", 17, 30); tag("M", 130, 30);
+  { const f = tp("F"); for (const t of [0.28, 0.72]) { const a = f[1], b = f[2], q = at2(a, b, t), u = unit(a, b); tag("F", q[0] - u[1] * 3, q[1] + u[0] * 3); } const j = tp("J"), q = at2(j[1], j[2], 0.5), u = unit(j[1], j[2]); tag("J", q[0] - u[1] * 3, q[1] + u[0] * 3); }
+  // 9. heliponto 11/28: 25 x 25 m em paralelepípedo, borda branca, H, círculo de toque e as duas designações
+  { const x = s0.x, z = s0.z, r = H / 2; c.fillStyle = "#7f7c74"; c.fillRect(x - r, z - r, H, H);
+    for (let zz = z - r, row = 0; zz < z + r; zz += 0.5, row++) for (let xx = x - r - (row % 2 ? 0.35 : 0); xx < x + r; xx += 0.7) { const v = 104 + ((rng() * 38) | 0); c.fillStyle = "rgb(" + v + "," + (v - 2) + "," + (v - 6) + ")"; c.fillRect(Math.max(xx, x - r) + 0.05, zz + 0.05, Math.min(0.6, x + r - Math.max(xx, x - r)), 0.4); }
+    c.strokeStyle = "#f2efe6"; c.lineWidth = 0.6; c.strokeRect(x - r + 0.9, z - r + 0.9, H - 1.8, H - 1.8);
+    c.beginPath(); c.arc(x, z, 6.2, 0, 7); stroke(0.7, "#e2b51f");
+    c.fillStyle = "#f2efe6"; c.fillRect(x - 2.6, z - 3.5, 1.1, 7); c.fillRect(x + 1.5, z - 3.5, 1.1, 7); c.fillRect(x - 1.5, z - 0.55, 3, 1.1);
+    c.font = "bold 3px Arial"; c.textAlign = "center"; c.textBaseline = "middle";
+    for (const [txt, sx, ang] of [["11", -1, Math.PI / 2], ["28", 1, -Math.PI / 2]]) { c.save(); c.translate(x + sx * 9.2, z); c.rotate(ang); c.fillText(txt, 0, 0); c.restore(); }   // "11" na borda oeste, de pé para quem chega no rumo 110; "28" na leste
+  }
+  // 10. vagas de helicóptero: círculo branco e H
+  for (let i = 1; i < pads.length; i++) { const q = pads[i]; c.beginPath(); c.arc(q.x, q.z, 4.3, 0, 7); stroke(0.3, "#f2efe6"); c.fillStyle = "#f2efe6"; c.fillRect(q.x - 1.4, q.z - 1.5, 0.45, 3); c.fillRect(q.x + 0.95, q.z - 1.5, 0.45, 3); c.fillRect(q.x - 1.0, q.z - 0.2, 2, 0.4); }
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.flipY = false; tex.anisotropy = GFX.phone ? 4 : 8; tex.generateMipmaps = true; tex.minFilter = THREE.LinearMipmapLinearFilter; tex.needsUpdate = true;
+  MARTE.tex = tex; MARTE.rect = { x0, z0, w, h, k };
+  if (typeof terrainU !== "undefined" && terrainU && terrainU.tAero) { terrainU.tAero.value = tex; terrainU.uAeroRect.value.set(x0, z0, 1 / w, 1 / h); }
+}
+function at2(a, b, t) { return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]; }
 
 /* =========================================================================
    SISTEMAS — carga pendurada / balde, gente, chuva e a poeira que o rotor levanta.
@@ -3417,7 +3675,7 @@ function roadGraph() {
   if (RG.nodes) return RG;
   const N = RG.nodes = [], hash = new Map(), cell = 24, key = (x, z) => Math.floor(x / cell) * 4096 + Math.floor(z / cell);
   GEODATA.roads.forEach((r, ri) => {
-    if (r.cls === "taxi" || !r.prof) return; const P = r.prof, v = r.cls === "avenida" ? 15 : r.cls === "ponte" ? 13 : 24; let prev = -1;   // m/s: 29 nós na avenida, 47 na marginal
+    if (r.cls === "taxi" || r.ring || !r.prof) return; const P = r.prof, v = r.cls === "avenida" ? 15 : r.cls === "ponte" ? 13 : 24; let prev = -1;   // m/s: 29 nós na avenida, 47 na marginal   // a avenida de contorno do Campo de Marte fica fora: ela não se liga às avenidas grandes
     for (let i = 0; i < P.n; i++) {
       const id = N.length; N.push({ x: P.x[i], z: P.z[i], y: P.y[i], v, ri, cls: r.cls, e: [] });
       if (prev >= 0) { const d = P.s[i] - P.s[i - 1]; N[prev].e.push([id, d]); N[id].e.push([prev, d]); }
@@ -3828,6 +4086,7 @@ function buildMapCanvas() {
   c.putImageData(im, 0, 0);
   const X = x => (x + W.HALF) / W.CELL;
   c.strokeStyle = "rgb(52,128,168)"; c.lineJoin = "round"; for (const r of GEODATA.rivers) { c.lineWidth = Math.max(1.4, 2 * riverHalf(r) / W.CELL); c.beginPath(); r.axis.forEach((q, i) => i ? c.lineTo(X(q[0]), X(q[1])) : c.moveTo(X(q[0]), X(q[1]))); c.stroke(); }   // os rios não estão mais esculpidos no relevo: entram como linha
+  if (MARTE.poly) { c.fillStyle = "rgb(134,160,82)"; c.beginPath(); MARTE.poly.forEach((q, i) => i ? c.lineTo(X(q[0]), X(q[1])) : c.moveTo(X(q[0]), X(q[1]))); c.closePath(); c.fill(); }   // o terreno do Campo de Marte (a grade dele é pintada de cidade)
   for (const r of GEODATA.roads) { c.strokeStyle = r.cls === "marginal" ? "rgba(235,215,170,.95)" : r.cls === "rodovia" ? "rgba(225,195,150,.9)" : "rgba(215,200,170,.8)"; c.lineWidth = r.cls === "taxi" ? 0.45 : r.cls === "avenida" ? 0.9 : 1.3; c.beginPath(); r.pts.forEach((p, i) => i ? c.lineTo(X(p[0]), X(p[1])) : c.moveTo(X(p[0]), X(p[1]))); c.stroke(); }
   c.strokeStyle = "#e9e4d8"; c.lineWidth = 1.8; for (const r of GEODATA.runways) { c.beginPath(); c.moveTo(X(r.a[0]), X(r.a[1])); c.lineTo(X(r.b[0]), X(r.b[1])); c.stroke(); }
   cityDrawMap(c, X);
